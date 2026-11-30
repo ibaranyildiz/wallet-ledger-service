@@ -1,6 +1,8 @@
 package com.walletledger.account;
 
+import com.walletledger.ledger.LedgerService;
 import jakarta.validation.Valid;
+import java.math.BigDecimal;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -17,23 +19,26 @@ import org.springframework.web.bind.annotation.RestController;
 public class AccountController {
 
     private final AccountService accountService;
+    private final LedgerService ledgerService;
 
-    public AccountController(AccountService accountService) {
+    public AccountController(AccountService accountService, LedgerService ledgerService) {
         this.accountService = accountService;
+        this.ledgerService = ledgerService;
     }
 
-    // POST /accounts  ->  201 Created
+    // POST /accounts  ->  201 Created. A new account has no ledger entries, so its balance is 0.00.
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public AccountResponse createAccount(@Valid @RequestBody CreateAccountRequest request) {
         Account account = accountService.createAccount(request.ownerName());
-        return AccountResponse.from(account);
+        return AccountResponse.from(account, new BigDecimal("0.00"));
     }
 
     // GET /accounts/5  ->  200 OK (or 404 if there is no such account)
     @GetMapping("/{accountId}")
     public AccountResponse getAccount(@PathVariable Long accountId) {
         Account account = accountService.getAccount(accountId);
-        return AccountResponse.from(account);
+        BigDecimal balance = ledgerService.getBalance(accountId);
+        return AccountResponse.from(account, balance);
     }
 }

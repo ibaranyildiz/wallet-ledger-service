@@ -24,4 +24,10 @@ public class AccountService {
         return accountRepository.findById(accountId)
                 .orElseThrow(() -> new AccountNotFoundException(accountId));
     }
+
+    // The EXTERNAL account is created by the V1 migration, so it must always exist.
+    public Account getExternalAccount() {
+        return accountRepository.findByType(AccountType.EXTERNAL)
+                .orElseThrow(() -> new IllegalStateException("EXTERNAL account is missing"));
+    }
 }

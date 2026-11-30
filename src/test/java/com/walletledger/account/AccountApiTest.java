@@ -36,7 +36,9 @@ class AccountApiTest {
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.id").isNumber())
                 .andExpect(jsonPath("$.ownerName").value("Ayse"))
-                .andExpect(jsonPath("$.type").value("USER"));
+                .andExpect(jsonPath("$.type").value("USER"))
+                .andExpect(jsonPath("$.balance").value(0.0))
+                .andExpect(jsonPath("$.createdAt").isNotEmpty());
     }
 
     @Test
