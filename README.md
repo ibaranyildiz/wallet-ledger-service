@@ -28,7 +28,7 @@ export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock
 ## Roadmap
 
 - [x] 1. Project skeleton
-- [ ] 2. Accounts
+- [x] 2. Accounts
 - [ ] 3. Ledger and deposit
 - [ ] 4. Transfer (without locking)
 - [ ] 5. Locking for concurrent transfers

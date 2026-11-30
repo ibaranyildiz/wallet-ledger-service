@@ -10,7 +10,7 @@ import org.testcontainers.utility.DockerImageName;
 // @ServiceConnection gives the container's URL, username and password to Spring,
 // so we do not need to write any datasource settings for the tests.
 @TestConfiguration(proxyBeanMethods = false)
-class TestcontainersConfiguration {
+public class TestcontainersConfiguration {
 
     @Bean
     @ServiceConnection
