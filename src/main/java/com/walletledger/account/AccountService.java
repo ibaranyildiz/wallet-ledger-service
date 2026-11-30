@@ -25,6 +25,13 @@ public class AccountService {
                 .orElseThrow(() -> new AccountNotFoundException(accountId));
     }
 
+    // Same as getAccount(), but also locks the account row until the transaction ends.
+    // It only makes sense inside a @Transactional method: the lock is released at commit or rollback.
+    public Account getAccountForUpdate(Long accountId) {
+        return accountRepository.findByIdForUpdate(accountId)
+                .orElseThrow(() -> new AccountNotFoundException(accountId));
+    }
+
     // The EXTERNAL account is created by the V1 migration, so it must always exist.
     public Account getExternalAccount() {
         return accountRepository.findByType(AccountType.EXTERNAL)

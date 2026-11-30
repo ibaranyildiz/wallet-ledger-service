@@ -28,6 +28,8 @@ public class LedgerService {
     // A deposit is a transfer from the EXTERNAL account to a user account.
     // @Transactional: all the inserts succeed together or fail together,
     // so the ledger never contains half a transfer.
+    // No lock is needed here: a deposit only adds money to the user account,
+    // and the EXTERNAL account is allowed to go below zero.
     @Transactional
     public Transfer deposit(Long accountId, BigDecimal amount) {
         Account account = accountService.getAccount(accountId);
@@ -41,24 +43,28 @@ public class LedgerService {
 
     // Moves money from one user account to another.
     //
-    // WARNING (step 4): this version has NO locking, on purpose.
-    // It reads the balance, checks it, and then writes. Two requests that run at the
-    // same time can both read the same balance, both pass the check, and both write.
-    // The account then goes below zero. TransferConcurrencyTest shows this bug.
-    // Step 5 fixes it with a lock.
+    // The danger: two transfers at the same time could both read the same balance,
+    // both pass the check, and both write. The sender would go below zero.
+    // The fix: lock the accounts FIRST, then read the balance. A second transfer
+    // from the same account waits at the lock until the first one has committed,
+    // so it reads the new balance.
     @Transactional
     public Transfer transfer(Long fromAccountId, Long toAccountId, BigDecimal amount) {
         if (fromAccountId.equals(toAccountId)) {
             throw new InvalidTransferException("Cannot transfer to the same account");
         }
 
-        Account from = accountService.getAccount(fromAccountId);
-        Account to = accountService.getAccount(toAccountId);
-        if (from.getType() != AccountType.USER || to.getType() != AccountType.USER) {
+        // Always lock the account with the smaller id first.
+        // If A->B locked A then B, and B->A locked B then A, each one could hold one lock
+        // and wait forever for the other (a deadlock). With one fixed order that cannot happen.
+        Account first = accountService.getAccountForUpdate(Math.min(fromAccountId, toAccountId));
+        Account second = accountService.getAccountForUpdate(Math.max(fromAccountId, toAccountId));
+        if (first.getType() != AccountType.USER || second.getType() != AccountType.USER) {
             throw new InvalidTransferException("Transfers are only allowed between USER accounts");
         }
 
         // Invariant 3: a user account never goes below zero.
+        // We hold the lock, so nobody else can spend from this account between this check and our write.
         BigDecimal balance = getBalance(fromAccountId);
         if (balance.compareTo(amount) < 0) {
             throw new InsufficientFundsException(fromAccountId);

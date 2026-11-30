@@ -31,7 +31,7 @@ export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock
 - [x] 2. Accounts
 - [x] 3. Ledger and deposit
 - [x] 4. Transfer (without locking)
-- [ ] 5. Locking for concurrent transfers
+- [x] 5. Locking for concurrent transfers
 - [ ] 6. Idempotency
 - [ ] 7. Transaction history and pagination
 - [ ] 8. Docker, CI and full README
