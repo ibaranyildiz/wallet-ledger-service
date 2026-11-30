@@ -99,7 +99,9 @@ class DepositApiTest extends ApiTestBase {
     void deposit_missingAmount_returns400() throws Exception {
         Long accountId = createAccount("Burak");
 
+        // The request has a valid key, so the 400 really comes from the missing amount.
         mockMvc.perform(post("/accounts/" + accountId + "/deposits")
+                        .header("Idempotency-Key", "missing-amount-" + accountId)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{}"))
                 .andExpect(status().isBadRequest());

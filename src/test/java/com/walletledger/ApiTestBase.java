@@ -5,6 +5,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 
 import com.jayway.jsonpath.JsonPath;
 import java.math.BigDecimal;
+import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -37,14 +38,18 @@ public abstract class ApiTestBase {
         return id.longValue();
     }
 
+    // deposit() and transfer() send a new random Idempotency-Key every time:
+    // each call is a new money movement. IdempotencyApiTest sends its own keys.
     protected ResultActions deposit(Long accountId, String amount) throws Exception {
         return mockMvc.perform(post("/accounts/" + accountId + "/deposits")
+                .header("Idempotency-Key", UUID.randomUUID().toString())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"amount\": " + amount + "}"));
     }
 
     protected ResultActions transfer(Long fromAccountId, Long toAccountId, String amount) throws Exception {
         return mockMvc.perform(post("/transfers")
+                .header("Idempotency-Key", UUID.randomUUID().toString())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"fromAccountId\": " + fromAccountId
                         + ", \"toAccountId\": " + toAccountId

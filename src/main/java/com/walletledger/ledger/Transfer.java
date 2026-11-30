@@ -42,15 +42,21 @@ public class Transfer {
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
+    // The key the client sent in the Idempotency-Key header. Unique in the database.
+    @Column(name = "idempotency_key", nullable = false, updatable = false)
+    private String idempotencyKey;
+
     protected Transfer() {
     }
 
-    public Transfer(TransferType type, Long fromAccountId, Long toAccountId, BigDecimal amount) {
+    public Transfer(TransferType type, Long fromAccountId, Long toAccountId, BigDecimal amount,
+                    String idempotencyKey) {
         this.type = type;
         this.fromAccountId = fromAccountId;
         this.toAccountId = toAccountId;
         this.amount = amount;
         this.createdAt = Instant.now();
+        this.idempotencyKey = idempotencyKey;
     }
 
     public Long getId() {
@@ -75,5 +81,9 @@ public class Transfer {
 
     public Instant getCreatedAt() {
         return createdAt;
+    }
+
+    public String getIdempotencyKey() {
+        return idempotencyKey;
     }
 }

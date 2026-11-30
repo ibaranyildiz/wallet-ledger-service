@@ -6,6 +6,7 @@ import com.walletledger.ApiTestBase;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -46,7 +47,7 @@ class TransferConcurrencyTest extends ApiTestBase {
             futures.add(executor.submit(() -> {
                 startGate.await();
                 try {
-                    ledgerService.transfer(sender, receiver, new BigDecimal("100.00"));
+                    ledgerService.transfer(sender, receiver, new BigDecimal("100.00"), UUID.randomUUID().toString());
                     succeeded.incrementAndGet();
                 } catch (InsufficientFundsException exception) {
                     rejected.incrementAndGet();
@@ -97,7 +98,7 @@ class TransferConcurrencyTest extends ApiTestBase {
             futures.add(executor.submit(() -> {
                 startGate.await();
                 for (int j = 0; j < transfersPerThread; j++) {
-                    ledgerService.transfer(from, to, new BigDecimal("1.00"));
+                    ledgerService.transfer(from, to, new BigDecimal("1.00"), UUID.randomUUID().toString());
                 }
                 return null;
             }));

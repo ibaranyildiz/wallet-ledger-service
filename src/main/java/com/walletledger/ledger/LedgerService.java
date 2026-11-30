@@ -4,12 +4,17 @@ import com.walletledger.account.Account;
 import com.walletledger.account.AccountService;
 import com.walletledger.account.AccountType;
 import java.math.BigDecimal;
+import java.util.Optional;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 // All money movements go through this class.
 // Every movement writes one transfer row and two ledger entries (-amount and +amount),
 // so the entries of a transfer always add up to zero.
+//
+// Every movement also carries an idempotency key chosen by the client.
+// The same key moves money at most once: a repeated request gets the first result back.
 @Service
 public class LedgerService {
 
@@ -31,14 +36,20 @@ public class LedgerService {
     // No lock is needed here: a deposit only adds money to the user account,
     // and the EXTERNAL account is allowed to go below zero.
     @Transactional
-    public Transfer deposit(Long accountId, BigDecimal amount) {
+    public Transfer deposit(Long accountId, BigDecimal amount, String idempotencyKey) {
         Account account = accountService.getAccount(accountId);
         if (account.getType() != AccountType.USER) {
             throw new InvalidTransferException("Deposits are only allowed into USER accounts");
         }
         Account external = accountService.getExternalAccount();
 
-        return recordTransfer(TransferType.DEPOSIT, external.getId(), account.getId(), amount);
+        // Invariant 4: was this key used before? Then this is a repeated request.
+        Optional<Transfer> previous = transferRepository.findByIdempotencyKey(idempotencyKey);
+        if (previous.isPresent()) {
+            return replay(previous.get(), TransferType.DEPOSIT, external.getId(), accountId, amount);
+        }
+
+        return recordTransfer(TransferType.DEPOSIT, external.getId(), accountId, amount, idempotencyKey);
     }
 
     // Moves money from one user account to another.
@@ -49,7 +60,7 @@ public class LedgerService {
     // from the same account waits at the lock until the first one has committed,
     // so it reads the new balance.
     @Transactional
-    public Transfer transfer(Long fromAccountId, Long toAccountId, BigDecimal amount) {
+    public Transfer transfer(Long fromAccountId, Long toAccountId, BigDecimal amount, String idempotencyKey) {
         if (fromAccountId.equals(toAccountId)) {
             throw new InvalidTransferException("Cannot transfer to the same account");
         }
@@ -63,6 +74,17 @@ public class LedgerService {
             throw new InvalidTransferException("Transfers are only allowed between USER accounts");
         }
 
+        // Invariant 4: was this key used before? Then this is a repeated request.
+        // This check comes AFTER the locks on purpose. If the same request arrives twice at the
+        // same moment, the second one waits at the lock until the first has committed,
+        // and then it finds the first one's key here.
+        // It also comes BEFORE the balance check: a repeated "send all my 100.00" must get
+        // the first result back, not "insufficient funds" because the first one already spent it.
+        Optional<Transfer> previous = transferRepository.findByIdempotencyKey(idempotencyKey);
+        if (previous.isPresent()) {
+            return replay(previous.get(), TransferType.TRANSFER, fromAccountId, toAccountId, amount);
+        }
+
         // Invariant 3: a user account never goes below zero.
         // We hold the lock, so nobody else can spend from this account between this check and our write.
         BigDecimal balance = getBalance(fromAccountId);
@@ -70,7 +92,7 @@ public class LedgerService {
             throw new InsufficientFundsException(fromAccountId);
         }
 
-        return recordTransfer(TransferType.TRANSFER, fromAccountId, toAccountId, amount);
+        return recordTransfer(TransferType.TRANSFER, fromAccountId, toAccountId, amount, idempotencyKey);
     }
 
     // The balance is never stored. It is always the sum of the account's ledger entries.
@@ -78,15 +100,42 @@ public class LedgerService {
         return ledgerEntryRepository.sumAmountByAccountId(accountId);
     }
 
+    // A request came with a key that is already in the database.
+    // Same request as the first time: return the first transfer, move no money.
+    // Different request with the same key: the client made a mistake, refuse it.
+    // Used by deposit() and transfer().
+    private Transfer replay(Transfer previous, TransferType type, Long fromAccountId, Long toAccountId,
+                            BigDecimal amount) {
+        boolean sameRequest = previous.getType() == type
+                && previous.getFromAccountId().equals(fromAccountId)
+                && previous.getToAccountId().equals(toAccountId)
+                // compareTo, not equals: for BigDecimal, 100.5 and 100.50 are not "equal", but they compare as 0.
+                && previous.getAmount().compareTo(amount) == 0;
+        if (!sameRequest) {
+            throw new IdempotencyKeyReusedException(previous.getIdempotencyKey());
+        }
+        return previous;
+    }
+
     // Writes one transfer row and its two ledger entries. Used by deposit() and transfer(),
     // so the "entries add up to zero" rule lives in exactly one place.
     private Transfer recordTransfer(TransferType type, Long fromAccountId, Long toAccountId,
-                                    BigDecimal requestedAmount) {
+                                    BigDecimal requestedAmount, String idempotencyKey) {
         // 100.5 becomes 100.50, the same form the database stores.
         // The request is already validated to have at most 2 decimals, so nothing is rounded here.
         BigDecimal amount = requestedAmount.setScale(2);
 
-        Transfer transfer = transferRepository.save(new Transfer(type, fromAccountId, toAccountId, amount));
+        Transfer transfer;
+        try {
+            transfer = transferRepository.save(
+                    new Transfer(type, fromAccountId, toAccountId, amount, idempotencyKey));
+        } catch (DataIntegrityViolationException exception) {
+            // Another request with the same key was saved a moment ago, after our check above.
+            // The unique constraint stopped us, and the whole transaction is rolled back.
+            // (The accounts, the amount and "not the same account" were all checked before,
+            // so the unique key is the only rule this insert can break.)
+            throw new IdempotencyKeyConflictException(idempotencyKey);
+        }
 
         // Money leaves the sender (negative) and arrives at the receiver (positive).
         ledgerEntryRepository.save(new LedgerEntry(transfer.getId(), fromAccountId, amount.negate()));
