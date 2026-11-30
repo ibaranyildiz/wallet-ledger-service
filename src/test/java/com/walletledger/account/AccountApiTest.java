@@ -7,23 +7,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.jayway.jsonpath.JsonPath;
-import com.walletledger.TestcontainersConfiguration;
+import com.walletledger.ApiTestBase;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
-import org.springframework.test.web.servlet.MockMvc;
 
 // Sends real HTTP-style requests to the controllers, with a real PostgreSQL behind them.
-@SpringBootTest
-@AutoConfigureMockMvc
-@Import(TestcontainersConfiguration.class)
-class AccountApiTest {
-
-    @Autowired
-    private MockMvc mockMvc;
+class AccountApiTest extends ApiTestBase {
 
     @Autowired
     private AccountRepository accountRepository;

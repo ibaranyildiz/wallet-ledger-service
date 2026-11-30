@@ -1,41 +1,24 @@
 package com.walletledger.ledger;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.hamcrest.Matchers.containsString;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.hamcrest.Matchers.containsString;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.jayway.jsonpath.JsonPath;
-import com.walletledger.TestcontainersConfiguration;
+import com.walletledger.ApiTestBase;
 import java.math.BigDecimal;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.MediaType;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.ResultActions;
 
 // Tests for deposits and for the ledger rules, against a real PostgreSQL.
-@SpringBootTest
-@AutoConfigureMockMvc
-@Import(TestcontainersConfiguration.class)
-class DepositApiTest {
-
-    @Autowired
-    private MockMvc mockMvc;
-
-    @Autowired
-    private JdbcTemplate jdbcTemplate;
+class DepositApiTest extends ApiTestBase {
 
     @Test
     void deposit_increasesTheBalance() throws Exception {
@@ -129,10 +112,7 @@ class DepositApiTest {
 
     @Test
     void deposit_intoExternalAccount_returns400() throws Exception {
-        Long externalId = jdbcTemplate.queryForObject(
-                "SELECT id FROM accounts WHERE type = 'EXTERNAL'", Long.class);
-
-        deposit(externalId, "10.00")
+        deposit(externalAccountId(), "10.00")
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.detail").value("Deposits are only allowed into USER accounts"));
     }
@@ -154,30 +134,5 @@ class DepositApiTest {
                 .hasMessageContaining("append-only");
 
         assertThat(balanceOf(accountId)).isEqualByComparingTo("50.00");
-    }
-
-    // ---- small helpers used by the tests above ----
-
-    private Long createAccount(String ownerName) throws Exception {
-        String json = mockMvc.perform(post("/accounts")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"ownerName\": \"" + ownerName + "\"}"))
-                .andReturn().getResponse().getContentAsString();
-        Integer id = JsonPath.read(json, "$.id");
-        return id.longValue();
-    }
-
-    private ResultActions deposit(Long accountId, String amount) throws Exception {
-        return mockMvc.perform(post("/accounts/" + accountId + "/deposits")
-                .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"amount\": " + amount + "}"));
-    }
-
-    // Reads the balance through the API, as a client would.
-    private BigDecimal balanceOf(Long accountId) throws Exception {
-        String json = mockMvc.perform(get("/accounts/" + accountId))
-                .andReturn().getResponse().getContentAsString();
-        Object balance = JsonPath.read(json, "$.balance");
-        return new BigDecimal(balance.toString());
     }
 }

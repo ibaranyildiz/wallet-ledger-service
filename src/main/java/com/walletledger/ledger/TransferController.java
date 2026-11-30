@@ -26,4 +26,13 @@ public class TransferController {
         Transfer transfer = ledgerService.deposit(accountId, request.amount());
         return TransferResponse.from(transfer);
     }
+
+    // POST /transfers  {"fromAccountId": 2, "toAccountId": 3, "amount": 25.00}  ->  201 Created
+    @PostMapping("/transfers")
+    @ResponseStatus(HttpStatus.CREATED)
+    public TransferResponse transfer(@Valid @RequestBody TransferRequest request) {
+        Transfer transfer = ledgerService.transfer(
+                request.fromAccountId(), request.toAccountId(), request.amount());
+        return TransferResponse.from(transfer);
+    }
 }

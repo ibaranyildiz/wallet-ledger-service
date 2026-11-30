@@ -1,6 +1,7 @@
 package com.walletledger;
 
 import com.walletledger.account.AccountNotFoundException;
+import com.walletledger.ledger.InsufficientFundsException;
 import com.walletledger.ledger.InvalidTransferException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
@@ -20,5 +21,11 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(InvalidTransferException.class)
     public ProblemDetail handleInvalidTransfer(InvalidTransferException exception) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, exception.getMessage());
+    }
+
+    // 422: the request is well-formed, but it cannot be carried out right now.
+    @ExceptionHandler(InsufficientFundsException.class)
+    public ProblemDetail handleInsufficientFunds(InsufficientFundsException exception) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.UNPROCESSABLE_CONTENT, exception.getMessage());
     }
 }
