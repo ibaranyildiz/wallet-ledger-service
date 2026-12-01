@@ -7,6 +7,8 @@ Every money movement is written to a **double-entry ledger**, and an account's b
 **calculated from its ledger entries**, never stored. Transfers are safe under concurrency
 (row locks, taken in a fixed order) and retries are safe (`Idempotency-Key`).
 Users log in with a JWT and can only use their own accounts.
+Every money movement is also published to **Kafka** through a **transactional outbox**, so other services
+hear about each one without Kafka ever being able to block or lose a payment.
 
 ## Quick start
 
@@ -46,6 +48,13 @@ curl 'localhost:8080/accounts/2/history?page=0&size=20' -H "Authorization: Beare
 ```
 
 In Swagger UI, log in with `POST /auth/login`, click **Authorize** and paste the `accessToken`.
+
+Every deposit and transfer becomes an event on the Kafka topic `wallet.transfers`. To watch them:
+
+```bash
+docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh \
+     --bootstrap-server localhost:9092 --topic wallet.transfers --from-beginning
+```
 
 `docker compose down` stops everything and keeps the data; `docker compose down -v` also deletes it.
 
@@ -98,6 +107,39 @@ Errors use the standard [Problem Details](https://www.rfc-editor.org/rfc/rfc9457
 Deposits come from a special `EXTERNAL` account, the only account that may go below zero,
 so a deposit is just another balanced transfer and the whole ledger always sums to zero.
 
+## Events (transactional outbox)
+
+After every deposit and transfer, other services (for example a notification service) need to know.
+Sending to Kafka inside the transfer would be wrong either way: if Kafka is down, the payment fails;
+if the application crashes between the database commit and the send, the event is lost forever.
+
+So the transfer only writes to its own database:
+
+1. `LedgerService` saves the transfer, its two ledger entries **and an `outbox_events` row** in one
+   transaction. They are committed together or rolled back together.
+2. `OutboxPublisher` runs every 500 ms. It takes up to 500 unsent events, oldest first, with
+   `SELECT ... FOR UPDATE SKIP LOCKED`, hands them all to the Kafka client, waits for Kafka's confirmation
+   (`acks=all`) and only then sets `published_at`. If Kafka does not answer, the events stay unsent and
+   the next run tries again.
+3. `SKIP LOCKED` lets several copies of the application publish at the same time without taking the
+   same event and without waiting for each other.
+
+The result is **at-least-once** delivery: an event is never lost, but it can arrive twice (for example
+when the application stops after Kafka confirmed and before `published_at` was saved). Every event
+carries a unique `eventId`, so a consumer can skip repeats.
+
+Message on topic `wallet.transfers` (3 partitions, key = transfer id):
+
+```json
+{"eventId": "b323ba04-...", "transferId": 28299, "type": "TRANSFER",
+ "fromAccountId": 54, "toAccountId": 55, "amount": 30.00, "createdAt": "2026-12-01T03:43:56.161932Z"}
+```
+
+Tests (real Kafka in Testcontainers) cover: one event per movement and none for a rejected or repeated
+request; the transfer rolling back when its event cannot be saved; delivery to Kafka; transfers working
+while Kafka is frozen (`docker pause`) and the event arriving afterwards, both when Kafka stops while the
+application runs and when the application starts without Kafka; and two publishers never taking the same event.
+
 ## Security
 
 - **Passwords** are stored only as BCrypt hashes (salted and slow on purpose). Passwords longer than
@@ -125,8 +167,10 @@ so a deposit is just another balanced transfer and the whole ledger always sums 
 - **Business metric:** `wallet_transfers_total{type, outcome}`. `outcome="created"` means money moved,
   `outcome="replayed"` means a repeated request with the same `Idempotency-Key` (also a `201`, so the
   HTTP metrics alone cannot tell them apart).
+- **Outbox metric:** `wallet_outbox_pending`, the number of events not sent to Kafka yet. Close to 0
+  normally; growing means Kafka is down or the publisher cannot keep up.
 - **Dashboard** (`monitoring/grafana/dashboards/wallet-ledger.json`): requests per second, p95 response
-  time, money movements, error responses, database connection pool, JVM heap, CPU.
+  time, money movements, error responses, database connection pool, JVM heap, CPU, outbox events waiting.
 - **Logs:** JSON (Elastic Common Schema) in Docker, plain text locally. Every line of a request has its
   `requestId`, and the service writes one line per request (method, path, status, duration).
 
@@ -143,20 +187,28 @@ docker compose --profile load-test run --rm k6
 ```
 
 Measured on an Apple M1 laptop (8 GB RAM, macOS 13). Docker ran in a Colima VM with **2 CPUs and 2 GB RAM**,
-and k6, the application and PostgreSQL all shared that VM, so these numbers are for comparison, not capacity.
+and k6, the application, PostgreSQL and Kafka all shared that VM, so these numbers are for comparison, not capacity.
 
-| Scenario | Transfers | Throughput | Average | p95 | Failed |
-|----------|-----------|------------|---------|-----|--------|
-| spread       | 14,538 in 30 s | ~485 / s | 42 ms | 81 ms | 0 |
-| hot account  | 13,707 in 30 s | ~457 / s | 45 ms | 73 ms | 0 |
+Each version was started as a fresh stack (empty database) and the test was run twice: the first run
+meets a freshly started JVM that is still compiling the hot code paths, the second meets a warmed-up one.
+One measurement each, so differences of a few percent are noise.
 
-Before login was added, the same test gave ~594 / s (spread) and ~469 / s (hot account). Checking the JWT
-signature on every request costs CPU, and the CPU was already the limit. (One run each, so small
-differences are noise.)
+| Version | Run | spread | p95 | hot account | p95 | Failed |
+|---------|-----|--------|-----|-------------|-----|--------|
+| before the outbox | 1st (cold) | 474 / s | 86 ms | 404 / s | 96 ms | 0 |
+| before the outbox | 2nd (warm) | 1,172 / s | 31 ms | 494 / s | 56 ms | 0 |
+| with outbox + Kafka | 1st (cold) | 312 / s | 147 ms | 293 / s | 145 ms | 0 |
+| with outbox + Kafka | 2nd (warm) | 677 / s | 68 ms | 400 / s | 93 ms | 0 |
 
-After the run: the whole ledger summed to `0.00`, every transfer's entries summed to zero, the 50 accounts
-still held exactly 50,000,000.00 and no account was below zero. During the run the VM's CPU was close to
-100% and all 10 database connections were busy, with up to 10 more requests waiting for one.
+The outbox costs throughput here: every transfer writes one more row, the publisher reads and updates
+those rows, and the Kafka broker runs on the same 2 CPUs. During the warm spread run, up to about 3,900
+events waited in the outbox (a few seconds of traffic); they were all sent within about 5 seconds after
+the run ended. During the hot-account run fewer than 200 were waiting at any time.
+(Earlier versions of this README showed ~485 / s for spread; those were first runs on a cold JVM.)
+
+After the runs: the whole ledger summed to `0.00`, every transfer's entries summed to zero, every one of
+the 150,592 transfers made since the outbox was added had exactly one outbox event, all of them were sent,
+and the Kafka topic held exactly 150,592 messages. During the runs the VM's CPU was close to 100%.
 
 **What the numbers showed: the cost of calculating the balance.** The balance is not stored; a transfer
 sums the sender's ledger entries while it holds the lock. That sum grows with the account's history.
@@ -187,18 +239,22 @@ would only wait for the same lock.
   "send my whole balance" gets the original result instead of "insufficient funds".
 - **Offset pagination** with a fixed `ORDER BY id DESC` and a matching index.
   Keyset pagination would avoid shifting pages on a busy account; offset was chosen for simplicity.
+- **Transactional outbox instead of sending to Kafka inside the transfer:** the event is committed with
+  the transfer, so Kafka being down never fails a payment and a crash never loses an event. The price is
+  at-least-once delivery (consumers must skip repeats by `eventId`) and a short delay (up to ~0.5 s normally).
+  Polling the table was chosen over change data capture (Debezium): no extra infrastructure to run.
 - **Database as the last line of defence:** `CHECK` constraints, foreign keys, a unique key and an
   append-only trigger hold even if the Java code has a bug.
 - **Tests against real PostgreSQL** (Testcontainers), never H2, because locking behaviour is database specific.
 
 ## Development
 
-Requirements: Java 21 and Docker. No local PostgreSQL is needed:
-the tests and the local run start one in a container (Testcontainers).
+Requirements: Java 21 and Docker. No local PostgreSQL or Kafka is needed:
+the tests and the local run start them in containers (Testcontainers).
 
 ```bash
-./mvnw verify                 # run all tests (93, including concurrency tests) and check coverage
-./mvnw spring-boot:test-run   # run the app locally with a PostgreSQL container
+./mvnw verify                 # run all tests (101, including concurrency and Kafka tests) and check coverage
+./mvnw spring-boot:test-run   # run the app locally with PostgreSQL and Kafka containers
 ```
 
 **Colima users:** Testcontainers cannot find Colima's Docker socket by default. Add this to `~/.zshrc`:
@@ -207,6 +263,9 @@ the tests and the local run start one in a container (Testcontainers).
 export DOCKER_HOST="unix://$HOME/.colima/default/docker.sock"
 export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock
 ```
+
+The tests start PostgreSQL and Kafka containers. In a small Docker VM (2 GB), stop the Compose stack
+first (`docker compose stop`), or the containers may not fit in memory.
 
 Colima does not include `docker compose`. Install it with `brew install docker-compose` and add
 `"cliPluginsExtraDirs": ["/opt/homebrew/lib/docker/cli-plugins"]` to `~/.docker/config.json`.
@@ -228,17 +287,18 @@ src/main/java/com/walletledger/
   account/   Account entity, controller (accounts, balance, history), service, repository
   ledger/    LedgerService (deposit, transfer, history), Transfer and LedgerEntry entities
   user/      User entity, register and login (AuthController, AuthService)
+  outbox/    OutboxEvent entity, OutboxPublisher (sends waiting events to Kafka), Kafka topic
   SecurityConfig.java           which requests need a token, JWT signing key, BCrypt
   GlobalExceptionHandler.java   exceptions -> HTTP status codes
   RequestIdFilter.java          request id for logs, one log line per request
-src/main/resources/db/migration/   Flyway migrations V1..V5 (the only way the schema changes)
-src/test/java/com/walletledger/    API tests and concurrency tests on real PostgreSQL
+src/main/resources/db/migration/   Flyway migrations V1..V6 (the only way the schema changes)
+src/test/java/com/walletledger/    API, concurrency and outbox tests on real PostgreSQL and Kafka
 monitoring/                        Prometheus configuration, Grafana data source and dashboard
 load-test/                         k6 load test
 ```
 
 ## Tech stack
 
-Java 21 · Spring Boot 4 · Spring Data JPA · Spring Security (JWT, BCrypt) · PostgreSQL 18 · Flyway · springdoc-openapi ·
+Java 21 · Spring Boot 4 · Spring Data JPA · Spring Security (JWT, BCrypt) · PostgreSQL 18 · Flyway · Apache Kafka 4 (KRaft) · springdoc-openapi ·
 Spring Boot Actuator · Micrometer · Prometheus · Grafana · k6 · JUnit 5 · Testcontainers · JaCoCo ·
 Docker · GitHub Actions · Trivy · Dependabot

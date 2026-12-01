@@ -23,7 +23,11 @@ import org.springframework.test.web.servlet.ResultActions;
 //
 // Before every test a new user registers and logs in. The helpers below send their requests
 // with this user's token, so the accounts they create belong to this user.
-@SpringBootTest
+//
+// OutboxPublisher does not run by itself in these tests: a test that wants its events sent to Kafka
+// calls publishPendingEvents() itself, so it decides exactly when that happens.
+// (OutboxSchedulingTest checks that the publisher does run by itself in the normal application.)
+@SpringBootTest(properties = "wallet.outbox.scheduling-enabled=false")
 @AutoConfigureMockMvc
 @Import(TestcontainersConfiguration.class)
 public abstract class ApiTestBase {

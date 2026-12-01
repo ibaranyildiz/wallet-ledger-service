@@ -67,7 +67,8 @@ class ObservabilityTest {
         assertThat(response.getBody())
                 .contains("http_server_requests_seconds_bucket")
                 .contains("hikaricp_connections_active")
-                .contains("jvm_memory_used_bytes");
+                .contains("jvm_memory_used_bytes")
+                .contains("wallet_outbox_pending");
     }
 
     @Test

@@ -22,6 +22,24 @@
         <springdoc.version>3.2.1</springdoc.version>
     </properties>
 
+    <!-- Newer versions of two libraries that the Kafka client brings along (for compressing messages).
+         The versions it asks for have known security holes (HIGH, found by the Trivy scan in CI)
+         that are fixed in these versions. Remove these lines once kafka-clients asks for them itself. -->
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>at.yawk.lz4</groupId>
+                <artifactId>lz4-java</artifactId>
+                <version>1.11.4</version>
+            </dependency>
+            <dependency>
+                <groupId>org.xerial.snappy</groupId>
+                <artifactId>snappy-java</artifactId>
+                <version>1.1.10.9</version>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
     <dependencies>
         <!-- REST API (controllers, JSON) -->
         <dependency>
@@ -69,6 +87,12 @@
             <artifactId>spring-boot-starter-oauth2-resource-server</artifactId>
         </dependency>
 
+        <!-- Kafka: every money movement is published as an event (see the outbox package) -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-kafka</artifactId>
+        </dependency>
+
         <!-- Health checks and metrics (Actuator), in the format Prometheus reads -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
@@ -109,7 +133,7 @@
             <scope>test</scope>
         </dependency>
 
-        <!-- Testcontainers: starts a real PostgreSQL in Docker for the tests -->
+        <!-- Testcontainers: starts a real PostgreSQL and a real Kafka in Docker for the tests -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-testcontainers</artifactId>
@@ -123,6 +147,18 @@
         <dependency>
             <groupId>org.testcontainers</groupId>
             <artifactId>testcontainers-postgresql</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>testcontainers-kafka</artifactId>
+            <scope>test</scope>
+        </dependency>
+
+        <!-- Waits in a test until something that happens in the background is done -->
+        <dependency>
+            <groupId>org.awaitility</groupId>
+            <artifactId>awaitility</artifactId>
             <scope>test</scope>
         </dependency>
     </dependencies>

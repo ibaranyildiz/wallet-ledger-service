@@ -2,7 +2,7 @@ package com.walletledger;
 
 import org.springframework.boot.SpringApplication;
 
-// Runs the application locally with a PostgreSQL container, so no database
+// Runs the application locally with a PostgreSQL container and a Kafka container, so neither
 // has to be installed on the computer. Start it with: ./mvnw spring-boot:test-run
 public class TestWalletLedgerServiceApplication {
 

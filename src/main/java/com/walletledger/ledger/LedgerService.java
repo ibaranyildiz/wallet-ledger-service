@@ -3,9 +3,12 @@ package com.walletledger.ledger;
 import com.walletledger.account.Account;
 import com.walletledger.account.AccountService;
 import com.walletledger.account.AccountType;
-import java.math.BigDecimal;
+import com.walletledger.outbox.OutboxEvent;
+import com.walletledger.outbox.OutboxEventRepository;
 import io.micrometer.core.instrument.MeterRegistry;
+import java.math.BigDecimal;
 import java.util.Optional;
+import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -13,6 +16,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.json.JsonMapper;
 
 // All money movements go through this class.
 // Every movement writes one transfer row and two ledger entries (-amount and +amount),
@@ -20,6 +24,8 @@ import org.springframework.transaction.annotation.Transactional;
 //
 // Every movement also carries an idempotency key chosen by the client.
 // The same key moves money at most once: a repeated request gets the first result back.
+//
+// Every movement also writes an event for other services into the outbox, in the same transaction.
 @Service
 public class LedgerService {
 
@@ -28,15 +34,21 @@ public class LedgerService {
     private final AccountService accountService;
     private final TransferRepository transferRepository;
     private final LedgerEntryRepository ledgerEntryRepository;
+    private final OutboxEventRepository outboxEventRepository;
+    private final JsonMapper jsonMapper;
     private final MeterRegistry meterRegistry;
 
     public LedgerService(AccountService accountService,
                          TransferRepository transferRepository,
                          LedgerEntryRepository ledgerEntryRepository,
+                         OutboxEventRepository outboxEventRepository,
+                         JsonMapper jsonMapper,
                          MeterRegistry meterRegistry) {
         this.accountService = accountService;
         this.transferRepository = transferRepository;
         this.ledgerEntryRepository = ledgerEntryRepository;
+        this.outboxEventRepository = outboxEventRepository;
+        this.jsonMapper = jsonMapper;
         this.meterRegistry = meterRegistry;
     }
 
@@ -146,8 +158,8 @@ public class LedgerService {
         return previous;
     }
 
-    // Writes one transfer row and its two ledger entries. Used by deposit() and transfer(),
-    // so the "entries add up to zero" rule lives in exactly one place.
+    // Writes one transfer row, its two ledger entries and its outbox event. Used by deposit() and
+    // transfer(), so the "entries add up to zero" rule lives in exactly one place.
     private Transfer recordTransfer(TransferType type, Long fromAccountId, Long toAccountId,
                                     BigDecimal requestedAmount, String idempotencyKey) {
         // 100.5 becomes 100.50, the same form the database stores.
@@ -169,6 +181,14 @@ public class LedgerService {
         // Money leaves the sender (negative) and arrives at the receiver (positive).
         ledgerEntryRepository.save(new LedgerEntry(transfer.getId(), fromAccountId, amount.negate()));
         ledgerEntryRepository.save(new LedgerEntry(transfer.getId(), toAccountId, amount));
+
+        // Transactional outbox: the event for other services is saved in the SAME transaction.
+        // If anything fails, the transfer, the entries and the event are all rolled back together;
+        // if the commit succeeds, all of them are there. We do not send to Kafka here:
+        // OutboxPublisher sends the event a moment later, after the commit.
+        TransferCompletedEvent event = new TransferCompletedEvent(UUID.randomUUID(), transfer.getId(), type,
+                fromAccountId, toAccountId, amount, transfer.getCreatedAt());
+        outboxEventRepository.save(new OutboxEvent(transfer.getId(), jsonMapper.writeValueAsString(event)));
 
         log.info("{} {} created: {} from account {} to account {}",
                 type, transfer.getId(), amount, fromAccountId, toAccountId);
