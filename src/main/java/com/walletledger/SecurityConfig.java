@@ -47,6 +47,10 @@ public class SecurityConfig {
                         // These live on the private port 8081 (see application.properties):
                         // Prometheus and the Docker health check call them without a token.
                         .requestMatchers("/actuator/health", "/actuator/prometheus").permitAll()
+                        // Spring forwards unhandled errors to /error to write the error answer.
+                        // Without this line, a server error (500) on a public endpoint like /auth/login
+                        // would come back as 401, as if the password had been wrong.
+                        .requestMatchers("/error").permitAll()
                         .anyRequest().authenticated())
                 // Read the user from the JWT in the Authorization header.
                 .oauth2ResourceServer(resourceServer -> resourceServer.jwt(jwt -> { }))
@@ -65,8 +69,10 @@ public class SecurityConfig {
     }
 
     // The same secret key signs the tokens at login (encoder) and checks them on every request (decoder).
-    // It comes from the setting wallet.jwt.secret. There is no default on purpose:
-    // without a secret the application does not start, so it can never run with a known demo key by accident.
+    // It comes from the setting wallet.jwt.secret. There is no default in application.properties on purpose:
+    // without a secret the application does not start, so it cannot silently fall back to a built-in key.
+    // (docker-compose.yml sets a demo key that is public in this repository. That is only acceptable
+    // because Compose publishes the API on this computer only; a real deployment needs its own secret.)
     @Bean
     public SecretKey jwtSecretKey(@Value("${wallet.jwt.secret}") String secret) {
         byte[] secretBytes = secret.getBytes(StandardCharsets.UTF_8);

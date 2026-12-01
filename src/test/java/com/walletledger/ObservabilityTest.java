@@ -159,6 +159,22 @@ class ObservabilityTest {
         assertThat(requestId).matches("[A-Za-z0-9-]{1,64}");
     }
 
+    // A server error must stay a server error, also for a caller without a token.
+    // PostgreSQL refuses text that contains a NUL character (code 0), so this login fails inside the database.
+    // Spring then forwards the request to /error. If /error needed a token, the caller would get
+    // a misleading 401 that looks like "wrong password". This needs a real server (MockMvc does
+    // not forward to /error), which is why the test lives here.
+    @Test
+    void serverErrorWithoutToken_isNotHiddenBehind401() {
+        ResponseEntity<String> response = restClient.post()
+                .uri("http://localhost:" + port + "/auth/login")
+                .contentType(MediaType.APPLICATION_JSON)
+                .body("{\"username\": \"ayse\\u0000\", \"password\": \"password123\"}")
+                .retrieve().toEntity(String.class);
+
+        assertThat(response.getStatusCode().value()).isEqualTo(500);
+    }
+
     // Registers a new user, logs in and returns "Bearer <token>".
     private String logInNewUser() {
         String username = "metrics_" + UUID.randomUUID().toString().substring(0, 8);

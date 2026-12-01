@@ -112,6 +112,8 @@ so a deposit is just another balanced transfer and the whole ledger always sums 
 - Wrong password and unknown username give the same `401` answer.
 - Tests cover a missing token, a token with a changed user id, an expired token, a token signed with
   another key, and every ownership rule.
+- Docker Compose publishes its ports on `127.0.0.1` only, because it uses demo secrets that are public in
+  this repository (database password, JWT key). A real deployment reads its own secrets from a secret store.
 - Not built on purpose: refresh tokens, logout (a JWT stays valid until it expires) and rate limiting of
   login attempts, which belongs in front of the service (reverse proxy or API gateway).
 
@@ -195,7 +197,7 @@ Requirements: Java 21 and Docker. No local PostgreSQL is needed:
 the tests and the local run start one in a container (Testcontainers).
 
 ```bash
-./mvnw verify                 # run all tests (92, including concurrency tests) and check coverage
+./mvnw verify                 # run all tests (93, including concurrency tests) and check coverage
 ./mvnw spring-boot:test-run   # run the app locally with a PostgreSQL container
 ```
 

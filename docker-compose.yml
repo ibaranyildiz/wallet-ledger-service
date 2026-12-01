@@ -26,8 +26,10 @@ services:
 
   app:
     build: .
+    # 127.0.0.1: the API is reachable from this computer only, not from the rest of the network.
+    # This is a local demo with demo secrets (the database password and the JWT key below).
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     # Spring Boot reads these environment variables as spring.datasource.url and so on.
     # "postgres" is the name of the service above; Docker turns it into its address.
     environment:
@@ -38,7 +40,8 @@ services:
       # for example every line with requestId = "...". Locally they stay plain text.
       LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
       # The key that signs login tokens (wallet.jwt.secret). A local demo value, like the database
-      # password above; a real deployment reads it from a secret store and never commits it.
+      # password above. Anyone who knows the key can create a token for any user, and this one is
+      # public in the repository, so a real deployment must read its own key from a secret store.
       WALLET_JWT_SECRET: local-demo-jwt-secret-change-me-0123456789
     # Port 8081 (Actuator: health and metrics) is deliberately NOT published.
     # Only containers in this network, like Prometheus, can reach it.
@@ -57,7 +60,7 @@ services:
     image: prom/prometheus:v3.16.0
     profiles: [monitoring]
     ports:
-      - "9090:9090"
+      - "127.0.0.1:9090:9090"
     volumes:
       - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
     depends_on:
@@ -69,7 +72,7 @@ services:
     image: grafana/grafana:13.3.2
     profiles: [monitoring]
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     environment:
       # Local demo: anyone can view the dashboards without logging in (admin / admin to edit).
       GF_AUTH_ANONYMOUS_ENABLED: "true"
