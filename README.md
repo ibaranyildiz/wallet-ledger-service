@@ -8,7 +8,8 @@ Every money movement is written to a **double-entry ledger**, and an account's b
 (row locks, taken in a fixed order) and retries are safe (`Idempotency-Key`).
 Users log in with a JWT and can only use their own accounts.
 Every money movement is also published to **Kafka** through a **transactional outbox**, so other services
-hear about each one without Kafka ever being able to block or lose a payment.
+hear about each one without Kafka ever being able to block or lose a payment. A separate
+**notification service** reads those events (an idempotent consumer with its own database).
 
 ## Quick start
 
@@ -55,6 +56,9 @@ Every deposit and transfer becomes an event on the Kafka topic `wallet.transfers
 docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh \
      --bootstrap-server localhost:9092 --topic wallet.transfers --from-beginning
 ```
+
+The notification service writes one log line per notification:
+`docker compose logs notification-service | grep Notification`.
 
 `docker compose down` stops everything and keeps the data; `docker compose down -v` also deletes it.
 
@@ -159,6 +163,33 @@ application runs and when the application starts without Kafka; and two publishe
 - Not built on purpose: refresh tokens, logout (a JWT stays valid until it expires) and rate limiting of
   login attempts, which belongs in front of the service (reverse proxy or API gateway).
 
+## Notification service
+
+`notification-service/` is a second Spring Boot application with its own Maven build, Dockerfile and
+PostgreSQL database. It shares no code and no tables with the wallet service; the only contract between
+them is the JSON event on Kafka. It has no public API (only health and metrics, not published by Compose).
+
+For every event it stores a notification for the receiving account ("You received 30.00 from account 54.")
+and logs it. A real system would send an e-mail or a push message instead.
+
+- **Idempotent consumer:** Kafka delivers at least once, so the same event can arrive twice. In the same
+  transaction as the notification, the service runs
+  `INSERT INTO processed_events (event_id) VALUES (?) ON CONFLICT DO NOTHING`. 0 rows inserted means the
+  event was seen before, and it is skipped. Check and record are one statement, so two copies of the
+  service cannot both handle the same event.
+- **Offsets after the database:** the Kafka offset is committed only after the database transaction, so a
+  crash in between means a redelivery (which the step above ignores), never a lost notification.
+- **Errors:** a message that cannot be read (invalid JSON, missing fields) is logged and skipped at once.
+  Any other failure, such as the database being down, is retried every second without a limit, so no
+  event is skipped; the partition waits.
+- **Scaling:** one consumer group (`notification-service`), three listener threads for the three
+  partitions. More copies of the service would share the partitions.
+
+Checked on the running stack: after resetting the consumer group to the start of the topic, all 150,595
+events were delivered again and handled in about 50 seconds, and not a single notification was added.
+During the load test below the consumer lag stayed at 0, and afterwards every one of the 198,134 events
+had exactly one notification.
+
 ## Observability
 
 - **Metrics:** Spring Boot Actuator + Micrometer, in Prometheus format at `:8081/actuator/prometheus`.
@@ -170,7 +201,8 @@ application runs and when the application starts without Kafka; and two publishe
 - **Outbox metric:** `wallet_outbox_pending`, the number of events not sent to Kafka yet. Close to 0
   normally; growing means Kafka is down or the publisher cannot keep up.
 - **Dashboard** (`monitoring/grafana/dashboards/wallet-ledger.json`): requests per second, p95 response
-  time, money movements, error responses, database connection pool, JVM heap, CPU, outbox events waiting.
+  time, money movements, error responses, database connection pool, JVM heap, CPU, outbox events waiting,
+  and the notification service's consumer lag (events on Kafka it has not handled yet).
 - **Logs:** JSON (Elastic Common Schema) in Docker, plain text locally. Every line of a request has its
   `requestId`, and the service writes one line per request (method, path, status, duration).
 
@@ -205,6 +237,11 @@ those rows, and the Kafka broker runs on the same 2 CPUs. During the warm spread
 events waited in the outbox (a few seconds of traffic); they were all sent within about 5 seconds after
 the run ended. During the hot-account run fewer than 200 were waiting at any time.
 (Earlier versions of this README showed ~485 / s for spread; those were first runs on a cold JVM.)
+
+The table above was measured before the notification service existed. With it, the full stack has five
+containers and no longer fits in 2 GB (Linux killed Kafka for lack of memory), so the VM now has **3 GB**.
+One warm run there, with the notification service consuming: spread ~692 / s (p95 77 ms), hot account
+~335 / s (p95 113 ms), no failed requests, consumer lag 0 at every sample.
 
 After the runs: the whole ledger summed to `0.00`, every transfer's entries summed to zero, every one of
 the 150,592 transfers made since the outbox was added had exactly one outbox event, all of them were sent,
@@ -264,13 +301,21 @@ export DOCKER_HOST="unix://$HOME/.colima/default/docker.sock"
 export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock
 ```
 
-The tests start PostgreSQL and Kafka containers. In a small Docker VM (2 GB), stop the Compose stack
-first (`docker compose stop`), or the containers may not fit in memory.
+The tests start PostgreSQL and Kafka containers. In a small Docker VM, stop the Compose stack
+first (`docker compose stop`), or the containers may not fit in memory. The whole Compose stack needs
+about 3 GB (`colima start --memory 3`).
+
+The notification service is built and tested on its own:
+
+```bash
+cd notification-service && ./mvnw verify
+```
 
 Colima does not include `docker compose`. Install it with `brew install docker-compose` and add
 `"cliPluginsExtraDirs": ["/opt/homebrew/lib/docker/cli-plugins"]` to `~/.docker/config.json`.
 
-CI (GitHub Actions) runs on every push to `main` and on every pull request:
+CI (GitHub Actions) runs on every push to `main` and on every pull request, with one job for the wallet
+service and one for the notification service (in parallel). Each job:
 
 1. `./mvnw verify`: all tests, then a JaCoCo coverage check (the build fails below 90% line coverage;
    the HTML report is kept as a downloadable artifact of the run).
@@ -278,7 +323,8 @@ CI (GitHub Actions) runs on every push to `main` and on every pull request:
 3. Scans the image with [Trivy](https://trivy.dev): the build fails on a HIGH or CRITICAL vulnerability
    that already has a fixed version.
 
-Dependabot opens a pull request every week for outdated Maven libraries, GitHub Actions and Docker images.
+Dependabot opens a pull request every week for outdated Maven libraries, GitHub Actions and Docker images
+(for both services).
 
 ## Project structure
 
@@ -293,6 +339,7 @@ src/main/java/com/walletledger/
   RequestIdFilter.java          request id for logs, one log line per request
 src/main/resources/db/migration/   Flyway migrations V1..V6 (the only way the schema changes)
 src/test/java/com/walletledger/    API, concurrency and outbox tests on real PostgreSQL and Kafka
+notification-service/              the second service: Kafka consumer, its own database and tests
 monitoring/                        Prometheus configuration, Grafana data source and dashboard
 load-test/                         k6 load test
 ```

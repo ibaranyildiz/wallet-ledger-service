@@ -8,3 +8,10 @@ scrape_configs:
     static_configs:
       # "app" is the service name in docker-compose.yml; 8081 is the Actuator port.
       - targets: ["app:8081"]
+
+  # The notification service. Among its metrics is the consumer lag: how many events on Kafka
+  # it has not read yet (kafka_consumer_fetch_manager_records_lag).
+  - job_name: notification-service
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["notification-service:8080"]

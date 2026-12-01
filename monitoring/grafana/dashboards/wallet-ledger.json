@@ -376,6 +376,48 @@
           "legendFormat": "waiting"
         }
       ]
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Notification service: events not read yet",
+      "description": "Consumer lag: events on the Kafka topic that the notification service has not handled yet, per partition. Normally close to 0.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 32
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (partition) (kafka_consumer_fetch_manager_records_lag{job=\"notification-service\", topic=\"wallet.transfers\"})",
+          "legendFormat": "partition {{partition}}"
+        }
+      ]
     }
   ]
 }

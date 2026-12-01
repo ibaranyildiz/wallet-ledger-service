@@ -8,6 +8,16 @@ updates:
     schedule:
       interval: weekly
 
+  # The same for the notification service, which has its own pom.xml and Dockerfile
+  - package-ecosystem: maven
+    directory: /notification-service
+    schedule:
+      interval: weekly
+  - package-ecosystem: docker
+    directory: /notification-service
+    schedule:
+      interval: weekly
+
   # The actions used in .github/workflows (checkout, setup-java, trivy, ...)
   - package-ecosystem: github-actions
     directory: /

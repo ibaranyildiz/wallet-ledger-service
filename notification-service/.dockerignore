@@ -1,0 +1,3 @@
+# Files that are not sent to the Docker build. The image builds its own target/ folder.
+target/
+*.md

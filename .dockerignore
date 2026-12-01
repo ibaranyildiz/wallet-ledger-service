@@ -9,3 +9,5 @@ docs/
 *.md
 monitoring/
 load-test/
+# The notification service is a separate project with its own Dockerfile.
+notification-service/

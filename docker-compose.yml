@@ -95,6 +95,49 @@ services:
       kafka:
         condition: service_healthy
 
+  # The notification service (notification-service/): reads every money movement from Kafka and
+  # creates a notification for the receiving account. It has no public API and no published port.
+  # To see what it did:  docker compose logs notification-service
+  notification-service:
+    build: ./notification-service
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://notification-postgres:5432/notifications
+      SPRING_DATASOURCE_USERNAME: notifications
+      SPRING_DATASOURCE_PASSWORD: notifications
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
+      # At most 256 MB of heap. Java's default is a quarter of the machine's memory. In a 2 GB Docker VM,
+      # five containers at their defaults did not fit: Linux killed Kafka (out of memory) while this
+      # service was reading all old events again.
+      JAVA_TOOL_OPTIONS: -Xmx256m
+    healthcheck:
+      test: ["CMD-SHELL", "curl --fail --silent http://localhost:8080/actuator/health || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    depends_on:
+      notification-postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+
+  # The notification service's own database ("database per service"): the two services never
+  # read each other's tables. They only share the events on Kafka.
+  notification-postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: notifications
+      POSTGRES_USER: notifications
+      # A local demo password, like the wallet database's.
+      POSTGRES_PASSWORD: notifications
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U notifications -d notifications"]
+      interval: 2s
+      timeout: 5s
+      retries: 15
+    volumes:
+      - notification-postgres-data:/var/lib/postgresql
+
   # Collects the metrics: every 5 seconds it reads http://app:8081/actuator/prometheus
   # and stores the numbers over time. UI: http://localhost:9090
   prometheus:
@@ -141,3 +184,4 @@ services:
 volumes:
   postgres-data:
   kafka-data:
+  notification-postgres-data:
