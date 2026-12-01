@@ -6,6 +6,8 @@ import com.walletledger.account.AccountType;
 import java.math.BigDecimal;
 import java.util.Optional;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -98,6 +100,14 @@ public class LedgerService {
     // The balance is never stored. It is always the sum of the account's ledger entries.
     public BigDecimal getBalance(Long accountId) {
         return ledgerEntryRepository.sumAmountByAccountId(accountId);
+    }
+
+    // One page of an account's history, newest first. Page numbers start at 0.
+    // The account is looked up first, so an unknown account gives 404 instead of an empty page.
+    @Transactional(readOnly = true)
+    public Page<HistoryEntryResponse> getHistory(Long accountId, int page, int size) {
+        accountService.getAccount(accountId);
+        return ledgerEntryRepository.findHistoryByAccountId(accountId, PageRequest.of(page, size));
     }
 
     // A request came with a key that is already in the database.
