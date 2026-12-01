@@ -24,8 +24,33 @@ jobs:
 
       # GitHub's Ubuntu machines already have Docker, so Testcontainers
       # starts a real PostgreSQL here exactly like on a developer's computer.
+      # Also checks test coverage: below 90% of the lines, the build fails (JaCoCo, see pom.xml).
       - name: Run all tests
         run: ./mvnw --batch-mode verify
 
+      # The coverage report can be downloaded from the run's page on GitHub ("Artifacts").
+      - name: Keep the coverage report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-report
+          path: target/site/jacoco/
+
       - name: Check that the Docker image builds
         run: docker build --tag wallet-ledger-service .
+
+      # Trivy looks for known security holes (CVEs) in the image: in the Ubuntu packages,
+      # in the Java runtime and in every library inside our jar.
+      # The build fails on a HIGH or CRITICAL hole that already has a fixed version,
+      # because then the fix is just an update. Holes without a fix yet are only reported.
+      # This action is pinned to a commit hash instead of a tag: the owner of a tag can move it
+      # to different code later (and so can an attacker who takes over the repository);
+      # a commit hash always means exactly the same code. Dependabot still updates the hash.
+      - name: Scan the Docker image for known vulnerabilities
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: wallet-ledger-service
+          version: v0.76.2
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'

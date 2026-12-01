@@ -1,0 +1,7 @@
+# Loads every dashboard JSON file from this folder when Grafana starts.
+apiVersion: 1
+providers:
+  - name: wallet-ledger
+    type: file
+    options:
+      path: /var/lib/grafana/dashboards

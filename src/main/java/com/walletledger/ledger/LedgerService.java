@@ -4,7 +4,10 @@ import com.walletledger.account.Account;
 import com.walletledger.account.AccountService;
 import com.walletledger.account.AccountType;
 import java.math.BigDecimal;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.util.Optional;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -20,16 +23,21 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class LedgerService {
 
+    private static final Logger log = LoggerFactory.getLogger(LedgerService.class);
+
     private final AccountService accountService;
     private final TransferRepository transferRepository;
     private final LedgerEntryRepository ledgerEntryRepository;
+    private final MeterRegistry meterRegistry;
 
     public LedgerService(AccountService accountService,
                          TransferRepository transferRepository,
-                         LedgerEntryRepository ledgerEntryRepository) {
+                         LedgerEntryRepository ledgerEntryRepository,
+                         MeterRegistry meterRegistry) {
         this.accountService = accountService;
         this.transferRepository = transferRepository;
         this.ledgerEntryRepository = ledgerEntryRepository;
+        this.meterRegistry = meterRegistry;
     }
 
     // A deposit is a transfer from the EXTERNAL account to a user account.
@@ -124,6 +132,8 @@ public class LedgerService {
         if (!sameRequest) {
             throw new IdempotencyKeyReusedException(previous.getIdempotencyKey());
         }
+        log.info("Repeated request: returning transfer {} again, no money moved", previous.getId());
+        countTransfer(type, "replayed");
         return previous;
     }
 
@@ -151,6 +161,18 @@ public class LedgerService {
         ledgerEntryRepository.save(new LedgerEntry(transfer.getId(), fromAccountId, amount.negate()));
         ledgerEntryRepository.save(new LedgerEntry(transfer.getId(), toAccountId, amount));
 
+        log.info("{} {} created: {} from account {} to account {}",
+                type, transfer.getId(), amount, fromAccountId, toAccountId);
+        countTransfer(type, "created");
         return transfer;
+    }
+
+    // Business metric for Prometheus: wallet_transfers_total{type="TRANSFER", outcome="created"}.
+    // The HTTP metrics already count requests, but a repeated request also returns 201,
+    // so only this counter tells real money movements ("created") apart from retries ("replayed").
+    // Many "replayed" means clients are retrying a lot: maybe our responses are slow or get lost.
+    // Used by replay() and recordTransfer().
+    private void countTransfer(TransferType type, String outcome) {
+        meterRegistry.counter("wallet.transfers", "type", type.name(), "outcome", outcome).increment();
     }
 }

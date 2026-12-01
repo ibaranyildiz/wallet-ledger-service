@@ -1,0 +1,10 @@
+# Prometheus "pulls" metrics: it calls the application every few seconds and stores the numbers.
+global:
+  scrape_interval: 5s
+
+scrape_configs:
+  - job_name: wallet-ledger-service
+    metrics_path: /actuator/prometheus
+    static_configs:
+      # "app" is the service name in docker-compose.yml; 8081 is the Actuator port.
+      - targets: ["app:8081"]

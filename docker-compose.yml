@@ -1,5 +1,9 @@
 # Starts the whole system with one command: docker compose up --build
 # Then open http://localhost:8080/swagger-ui.html
+#
+# Optional extras, switched on with a "profile":
+#   docker compose --profile monitoring up --build   also starts Prometheus and Grafana
+#   docker compose --profile load-test run --rm k6   runs the k6 load test against the app
 services:
 
   postgres:
@@ -30,8 +34,61 @@ services:
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/wallet
       SPRING_DATASOURCE_USERNAME: wallet
       SPRING_DATASOURCE_PASSWORD: wallet
+      # Logs as JSON (one object per line), so a log system can search them by field,
+      # for example every line with requestId = "...". Locally they stay plain text.
+      LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
+    # Port 8081 (Actuator: health and metrics) is deliberately NOT published.
+    # Only containers in this network, like Prometheus, can reach it.
+    healthcheck:
+      test: ["CMD-SHELL", "curl --fail --silent http://localhost:8081/actuator/health || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
     depends_on:
       postgres:
+        condition: service_healthy
+
+  # Collects the metrics: every 5 seconds it reads http://app:8081/actuator/prometheus
+  # and stores the numbers over time. UI: http://localhost:9090
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    profiles: [monitoring]
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    depends_on:
+      - app
+
+  # Draws the metrics from Prometheus as graphs. Open http://localhost:3000
+  # The data source and the "Wallet Ledger" dashboard are loaded from ./monitoring/grafana.
+  grafana:
+    image: grafana/grafana:13.3.2
+    profiles: [monitoring]
+    ports:
+      - "3000:3000"
+    environment:
+      # Local demo: anyone can view the dashboards without logging in (admin / admin to edit).
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/wallet-ledger.json
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      - prometheus
+
+  # The load test (see load-test/transfers.js). It runs once and exits.
+  k6:
+    image: grafana/k6:2.4.0
+    profiles: [load-test]
+    environment:
+      BASE_URL: http://app:8080
+    volumes:
+      - ./load-test:/scripts:ro
+    command: run /scripts/transfers.js
+    depends_on:
+      app:
         condition: service_healthy
 
 volumes:
