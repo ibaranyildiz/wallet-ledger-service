@@ -33,13 +33,18 @@ public class Account {
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
+    // The user who owns this account. Null for the EXTERNAL account, which belongs to nobody.
+    @Column(name = "user_id")
+    private Long userId;
+
     // JPA needs an empty constructor to create objects when it reads rows.
     protected Account() {
     }
 
-    public Account(String ownerName, AccountType type) {
+    public Account(String ownerName, AccountType type, Long userId) {
         this.ownerName = ownerName;
         this.type = type;
+        this.userId = userId;
         // Set in Java (not only by the database default) so the value is
         // already there in the response right after save().
         // Truncated to microseconds, the precision PostgreSQL stores (see Transfer).
@@ -60,5 +65,9 @@ public class Account {
 
     public Instant getCreatedAt() {
         return createdAt;
+    }
+
+    public Long getUserId() {
+        return userId;
     }
 }

@@ -1,10 +1,14 @@
 package com.walletledger;
 
+import com.walletledger.account.AccountAccessDeniedException;
 import com.walletledger.account.AccountNotFoundException;
 import com.walletledger.ledger.IdempotencyKeyConflictException;
 import com.walletledger.ledger.IdempotencyKeyReusedException;
 import com.walletledger.ledger.InsufficientFundsException;
 import com.walletledger.ledger.InvalidTransferException;
+import com.walletledger.user.InvalidCredentialsException;
+import com.walletledger.user.PasswordTooLongException;
+import com.walletledger.user.UsernameTakenException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -18,6 +22,28 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(AccountNotFoundException.class)
     public ProblemDetail handleAccountNotFound(AccountNotFoundException exception) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, exception.getMessage());
+    }
+
+    // 403: we know who you are (valid token), but this account is not yours.
+    @ExceptionHandler(AccountAccessDeniedException.class)
+    public ProblemDetail handleAccountAccessDenied(AccountAccessDeniedException exception) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.FORBIDDEN, exception.getMessage());
+    }
+
+    // 401: wrong username or password at login.
+    @ExceptionHandler(InvalidCredentialsException.class)
+    public ProblemDetail handleInvalidCredentials(InvalidCredentialsException exception) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.UNAUTHORIZED, exception.getMessage());
+    }
+
+    @ExceptionHandler(UsernameTakenException.class)
+    public ProblemDetail handleUsernameTaken(UsernameTakenException exception) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, exception.getMessage());
+    }
+
+    @ExceptionHandler(PasswordTooLongException.class)
+    public ProblemDetail handlePasswordTooLong(PasswordTooLongException exception) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, exception.getMessage());
     }
 
     @ExceptionHandler(InvalidTransferException.class)

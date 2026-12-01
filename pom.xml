@@ -58,6 +58,17 @@
             <scope>runtime</scope>
         </dependency>
 
+        <!-- Login: Spring Security checks the JWT on every request (resource server)
+             and creates new JWTs at login. BCrypt for passwords comes with it. -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-security</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-oauth2-resource-server</artifactId>
+        </dependency>
+
         <!-- Health checks and metrics (Actuator), in the format Prometheus reads -->
         <dependency>
             <groupId>org.springframework.boot</groupId>

@@ -6,6 +6,7 @@ A wallet service with virtual balances (no real money), built with Java 21, Spri
 Every money movement is written to a **double-entry ledger**, and an account's balance is always
 **calculated from its ledger entries**, never stored. Transfers are safe under concurrency
 (row locks, taken in a fixed order) and retries are safe (`Idempotency-Key`).
+Users log in with a JWT and can only use their own accounts.
 
 ## Quick start
 
@@ -18,22 +19,33 @@ docker compose up --build
 Then open Swagger UI: http://localhost:8080/swagger-ui.html
 
 ```bash
-# Open two accounts
-curl -X POST localhost:8080/accounts -H 'Content-Type: application/json' -d '{"ownerName": "Ayse"}'
-curl -X POST localhost:8080/accounts -H 'Content-Type: application/json' -d '{"ownerName": "Mehmet"}'
+# Register and log in. The login answer contains a token (JWT) that is valid for one hour.
+curl -X POST localhost:8080/auth/register -H 'Content-Type: application/json' \
+     -d '{"username": "ayse", "password": "ayse-password"}'
+TOKEN=$(curl -s -X POST localhost:8080/auth/login -H 'Content-Type: application/json' \
+     -d '{"username": "ayse", "password": "ayse-password"}' | sed 's/.*"accessToken":"\([^"]*\)".*/\1/')
+
+# Open two accounts (they belong to ayse)
+curl -X POST localhost:8080/accounts -H "Authorization: Bearer $TOKEN" \
+     -H 'Content-Type: application/json' -d '{"ownerName": "Ayse"}'
+curl -X POST localhost:8080/accounts -H "Authorization: Bearer $TOKEN" \
+     -H 'Content-Type: application/json' -d '{"ownerName": "Ayse savings"}'
 
 # Deposit 100.00 into account 2 (account 1 is the EXTERNAL system account)
-curl -X POST localhost:8080/accounts/2/deposits -H 'Content-Type: application/json' \
-     -H 'Idempotency-Key: 6f1c0d1e-0001' -d '{"amount": 100.00}'
+curl -X POST localhost:8080/accounts/2/deposits -H "Authorization: Bearer $TOKEN" \
+     -H 'Content-Type: application/json' -H 'Idempotency-Key: 6f1c0d1e-0001' -d '{"amount": 100.00}'
 
 # Send 30.00 from account 2 to account 3
-curl -X POST localhost:8080/transfers -H 'Content-Type: application/json' \
-     -H 'Idempotency-Key: 6f1c0d1e-0002' -d '{"fromAccountId": 2, "toAccountId": 3, "amount": 30.00}'
+curl -X POST localhost:8080/transfers -H "Authorization: Bearer $TOKEN" \
+     -H 'Content-Type: application/json' -H 'Idempotency-Key: 6f1c0d1e-0002' \
+     -d '{"fromAccountId": 2, "toAccountId": 3, "amount": 30.00}'
 
 # Balance and statement
-curl localhost:8080/accounts/2
-curl 'localhost:8080/accounts/2/history?page=0&size=20'
+curl localhost:8080/accounts/2 -H "Authorization: Bearer $TOKEN"
+curl 'localhost:8080/accounts/2/history?page=0&size=20' -H "Authorization: Bearer $TOKEN"
 ```
+
+In Swagger UI, log in with `POST /auth/login`, click **Authorize** and paste the `accessToken`.
 
 `docker compose down` stops everything and keeps the data; `docker compose down -v` also deletes it.
 
@@ -49,11 +61,15 @@ Grafana: http://localhost:3000 (the "Wallet Ledger" dashboard opens directly) ·
 
 | Method | Path                            | Description                                   | Success |
 |--------|---------------------------------|-----------------------------------------------|---------|
-| POST   | `/accounts`                     | Open a user account                           | 201     |
-| GET    | `/accounts/{id}`                | Account with its current balance              | 200     |
-| POST   | `/accounts/{id}/deposits`       | Deposit money (needs `Idempotency-Key`)       | 201     |
-| POST   | `/transfers`                    | Move money between two user accounts (needs `Idempotency-Key`) | 201 |
-| GET    | `/accounts/{id}/history`        | Ledger entries, newest first (`page`, `size` ≤ 100) | 200 |
+| POST   | `/auth/register`                | Create a user (username: 3–30 of `a-z 0-9 _`; password: 8 characters to 72 bytes) | 201 |
+| POST   | `/auth/login`                   | Get a JWT, valid for one hour                 | 200     |
+| POST   | `/accounts`                     | Open an account for the logged-in user        | 201     |
+| GET    | `/accounts/{id}`                | Own account with its current balance          | 200     |
+| POST   | `/accounts/{id}/deposits`       | Deposit money into an own account (needs `Idempotency-Key`) | 201 |
+| POST   | `/transfers`                    | Move money from an own account to any user account (needs `Idempotency-Key`) | 201 |
+| GET    | `/accounts/{id}/history`        | Own account's ledger entries, newest first (`page`, `size` ≤ 100) | 200 |
+
+Everything except `/auth/*` and Swagger needs the header `Authorization: Bearer <token>`.
 
 Every response carries an `X-Request-Id` header. A caller may send its own (letters, digits and `-`,
 at most 64 characters); otherwise the service creates one. All log lines of a request carry this id.
@@ -62,9 +78,11 @@ Errors use the standard [Problem Details](https://www.rfc-editor.org/rfc/rfc9457
 
 | Status | When |
 |--------|------|
-| 400 | Invalid request: bad amount (≤ 0 or more than 2 decimals), missing `Idempotency-Key`, transfer to the same account, EXTERNAL account in a transfer |
+| 400 | Invalid request: bad amount (≤ 0 or more than 2 decimals), missing `Idempotency-Key`, transfer to the same account, EXTERNAL account in a transfer, invalid username or password format |
+| 401 | Missing, changed or expired token; wrong username or password at login |
+| 403 | The account belongs to another user |
 | 404 | Account not found |
-| 409 | Another request with the same `Idempotency-Key` was processed at the same moment (safe to retry) |
+| 409 | Username already taken; or another request with the same `Idempotency-Key` was processed at the same moment (safe to retry) |
 | 422 | Insufficient funds, or the `Idempotency-Key` was already used for a different request |
 
 ## Invariants and how they are enforced
@@ -79,6 +97,23 @@ Errors use the standard [Problem Details](https://www.rfc-editor.org/rfc/rfc9457
 
 Deposits come from a special `EXTERNAL` account, the only account that may go below zero,
 so a deposit is just another balanced transfer and the whole ledger always sums to zero.
+
+## Security
+
+- **Passwords** are stored only as BCrypt hashes (salted and slow on purpose). Passwords longer than
+  72 bytes are rejected, because BCrypt ignores everything after the 72nd byte.
+- **Login** returns a JWT signed with HS256. It holds the user id (`sub`) and expires after one hour.
+  The server keeps no sessions: Spring Security (OAuth2 resource server) checks the signature and the
+  expiry on every request. The signing key comes from `WALLET_JWT_SECRET`; the application refuses to
+  start without one (or with one shorter than 32 bytes).
+- **Ownership:** every user account belongs to one user. Only the owner can see it, deposit into it,
+  read its history or send money from it (otherwise `403`); anyone can send money *to* it.
+  The database enforces that a `USER` account has an owner and the `EXTERNAL` account has none.
+- Wrong password and unknown username give the same `401` answer.
+- Tests cover a missing token, a token with a changed user id, an expired token, a token signed with
+  another key, and every ownership rule.
+- Not built on purpose: refresh tokens, logout (a JWT stays valid until it expires) and rate limiting of
+  login attempts, which belongs in front of the service (reverse proxy or API gateway).
 
 ## Observability
 
@@ -110,8 +145,12 @@ and k6, the application and PostgreSQL all shared that VM, so these numbers are 
 
 | Scenario | Transfers | Throughput | Average | p95 | Failed |
 |----------|-----------|------------|---------|-----|--------|
-| spread       | 17,816 in 30 s | ~594 / s | 33 ms | 67 ms | 0 |
-| hot account  | 14,073 in 30 s | ~469 / s | 42 ms | 69 ms | 0 |
+| spread       | 14,538 in 30 s | ~485 / s | 42 ms | 81 ms | 0 |
+| hot account  | 13,707 in 30 s | ~457 / s | 45 ms | 73 ms | 0 |
+
+Before login was added, the same test gave ~594 / s (spread) and ~469 / s (hot account). Checking the JWT
+signature on every request costs CPU, and the CPU was already the limit. (One run each, so small
+differences are noise.)
 
 After the run: the whole ledger summed to `0.00`, every transfer's entries summed to zero, the 50 accounts
 still held exactly 50,000,000.00 and no account was below zero. During the run the VM's CPU was close to
@@ -119,7 +158,8 @@ still held exactly 50,000,000.00 and no account was below zero. During the run t
 
 **What the numbers showed: the cost of calculating the balance.** The balance is not stored; a transfer
 sums the sender's ledger entries while it holds the lock. That sum grows with the account's history.
-In a 120-second hot-account run, throughput fell as the hot account collected entries:
+In a 120-second hot-account run (measured before login was added), throughput fell as the hot account
+collected entries:
 
 | Seconds | 0–20 | 20–40 | 40–60 | 60–80 | 80–100 |
 |---------|------|-------|-------|-------|--------|
@@ -155,7 +195,7 @@ Requirements: Java 21 and Docker. No local PostgreSQL is needed:
 the tests and the local run start one in a container (Testcontainers).
 
 ```bash
-./mvnw verify                 # run all tests (72, including concurrency tests) and check coverage
+./mvnw verify                 # run all tests (92, including concurrency tests) and check coverage
 ./mvnw spring-boot:test-run   # run the app locally with a PostgreSQL container
 ```
 
@@ -185,9 +225,11 @@ Dependabot opens a pull request every week for outdated Maven libraries, GitHub 
 src/main/java/com/walletledger/
   account/   Account entity, controller (accounts, balance, history), service, repository
   ledger/    LedgerService (deposit, transfer, history), Transfer and LedgerEntry entities
+  user/      User entity, register and login (AuthController, AuthService)
+  SecurityConfig.java           which requests need a token, JWT signing key, BCrypt
   GlobalExceptionHandler.java   exceptions -> HTTP status codes
   RequestIdFilter.java          request id for logs, one log line per request
-src/main/resources/db/migration/   Flyway migrations V1..V4 (the only way the schema changes)
+src/main/resources/db/migration/   Flyway migrations V1..V5 (the only way the schema changes)
 src/test/java/com/walletledger/    API tests and concurrency tests on real PostgreSQL
 monitoring/                        Prometheus configuration, Grafana data source and dashboard
 load-test/                         k6 load test
@@ -195,6 +237,6 @@ load-test/                         k6 load test
 
 ## Tech stack
 
-Java 21 · Spring Boot 4 · Spring Data JPA · PostgreSQL 18 · Flyway · springdoc-openapi ·
+Java 21 · Spring Boot 4 · Spring Data JPA · Spring Security (JWT, BCrypt) · PostgreSQL 18 · Flyway · springdoc-openapi ·
 Spring Boot Actuator · Micrometer · Prometheus · Grafana · k6 · JUnit 5 · Testcontainers · JaCoCo ·
 Docker · GitHub Actions · Trivy · Dependabot

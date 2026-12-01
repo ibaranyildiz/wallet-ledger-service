@@ -15,9 +15,18 @@ public class AccountService {
     }
 
     // The API can only create USER accounts. The EXTERNAL account is created by Flyway.
-    public Account createAccount(String ownerName) {
-        Account account = new Account(ownerName, AccountType.USER);
+    // The new account belongs to the user who is logged in.
+    public Account createAccount(String ownerName, Long userId) {
+        Account account = new Account(ownerName, AccountType.USER, userId);
         return accountRepository.save(account);
+    }
+
+    // Only the owner may see an account or move money out of it. Anyone else gets 403.
+    // Used by AccountController.getAccount() and by LedgerService (deposit, transfer, history).
+    public void checkOwner(Account account, Long userId) {
+        if (!userId.equals(account.getUserId())) {
+            throw new AccountAccessDeniedException(account.getId());
+        }
     }
 
     public Account getAccount(Long accountId) {

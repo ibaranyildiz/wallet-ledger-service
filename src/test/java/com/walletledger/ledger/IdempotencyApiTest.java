@@ -7,6 +7,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.walletledger.ApiTestBase;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.ResultActions;
 
@@ -135,6 +136,7 @@ class IdempotencyApiTest extends ApiTestBase {
         Long ayse = createAccount("Ayse");
 
         mockMvc.perform(post("/accounts/" + ayse + "/deposits")
+                        .header(HttpHeaders.AUTHORIZATION, authorization)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"amount\": 100.00}"))
                 .andExpect(status().isBadRequest());
@@ -149,6 +151,7 @@ class IdempotencyApiTest extends ApiTestBase {
         deposit(ayse, "100.00");
 
         mockMvc.perform(post("/transfers")
+                        .header(HttpHeaders.AUTHORIZATION, authorization)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"fromAccountId\": " + ayse + ", \"toAccountId\": " + mehmet
                                 + ", \"amount\": 10.00}"))
@@ -178,6 +181,7 @@ class IdempotencyApiTest extends ApiTestBase {
 
     private ResultActions depositWithKey(Long accountId, String amount, String key) throws Exception {
         return mockMvc.perform(post("/accounts/" + accountId + "/deposits")
+                .header(HttpHeaders.AUTHORIZATION, authorization)
                 .header("Idempotency-Key", key)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"amount\": " + amount + "}"));
@@ -186,6 +190,7 @@ class IdempotencyApiTest extends ApiTestBase {
     private ResultActions transferWithKey(Long fromAccountId, Long toAccountId, String amount, String key)
             throws Exception {
         return mockMvc.perform(post("/transfers")
+                .header(HttpHeaders.AUTHORIZATION, authorization)
                 .header("Idempotency-Key", key)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"fromAccountId\": " + fromAccountId

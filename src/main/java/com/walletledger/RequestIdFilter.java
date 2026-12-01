@@ -10,6 +10,8 @@ import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
@@ -21,7 +23,11 @@ import org.springframework.web.filter.OncePerRequestFilter;
 //
 // If the caller already sent an X-Request-Id (for example a gateway in front of us), we keep it,
 // so the same id can be followed across services. Otherwise we create a new one.
+//
+// HIGHEST_PRECEDENCE: this filter runs first, before Spring Security. So a request that
+// security rejects (401) still gets an id and a log line.
 @Component
+@Order(Ordered.HIGHEST_PRECEDENCE)
 public class RequestIdFilter extends OncePerRequestFilter {
 
     public static final String HEADER = "X-Request-Id";

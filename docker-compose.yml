@@ -37,6 +37,9 @@ services:
       # Logs as JSON (one object per line), so a log system can search them by field,
       # for example every line with requestId = "...". Locally they stay plain text.
       LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
+      # The key that signs login tokens (wallet.jwt.secret). A local demo value, like the database
+      # password above; a real deployment reads it from a secret store and never commits it.
+      WALLET_JWT_SECRET: local-demo-jwt-secret-change-me-0123456789
     # Port 8081 (Actuator: health and metrics) is deliberately NOT published.
     # Only containers in this network, like Prometheus, can reach it.
     healthcheck:

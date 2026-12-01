@@ -7,14 +7,13 @@
 //                Two transfers rarely touch the same account, so they rarely wait for each other.
 //   hot_account  every transfer is sent FROM the same account.
 //                Every transfer needs the lock on that one account row, so they run one at a time.
-// Comparing the two shows the price of locking: same load, very different throughput.
+// Comparing the two shows the price of locking. The measured numbers are in the README.
 import http from 'k6/http';
 import { check } from 'k6';
 
 const BASE_URL = __ENV.BASE_URL || 'http://localhost:8080';
 const ACCOUNT_COUNT = 50;
 const STARTING_BALANCE = 1000000;
-const JSON_HEADERS = { 'Content-Type': 'application/json' };
 
 export const options = {
   scenarios: {
@@ -31,18 +30,28 @@ export const options = {
   },
 };
 
-// Runs once before the scenarios: opens the accounts and gives each one money.
+// Runs once before the scenarios: registers one user, logs in, opens the user's accounts
+// and gives each one money. All accounts belong to this user, so it may send from any of them.
 export function setup() {
+  const credentials = JSON.stringify({
+    username: `load_test_${Date.now()}`,
+    password: 'load-test-password',
+  });
+  const plainJson = { 'Content-Type': 'application/json' };
+  http.post(`${BASE_URL}/auth/register`, credentials, { headers: plainJson });
+  const token = http.post(`${BASE_URL}/auth/login`, credentials, { headers: plainJson }).json('accessToken');
+  const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` };
+
   const accountIds = [];
   for (let i = 0; i < ACCOUNT_COUNT; i++) {
-    const account = http.post(`${BASE_URL}/accounts`, JSON.stringify({ ownerName: `load-test-${i}` }),
-      { headers: JSON_HEADERS });
+    const account = http.post(`${BASE_URL}/accounts`, JSON.stringify({ ownerName: `load-test-${i}` }), { headers });
     const accountId = account.json('id');
     http.post(`${BASE_URL}/accounts/${accountId}/deposits`, JSON.stringify({ amount: STARTING_BALANCE }),
-      { headers: { ...JSON_HEADERS, 'Idempotency-Key': crypto.randomUUID() } });
+      { headers: { ...headers, 'Idempotency-Key': crypto.randomUUID() } });
     accountIds.push(accountId);
   }
-  return { accountIds };
+  // Whatever setup() returns is passed to every scenario function and to teardown().
+  return { accountIds, headers };
 }
 
 export function spreadTransfer(data) {
@@ -51,13 +60,13 @@ export function spreadTransfer(data) {
   while (to === from) {
     to = randomAccount(data.accountIds);
   }
-  sendTransfer(from, to);
+  sendTransfer(data.headers, from, to);
 }
 
 export function hotAccountTransfer(data) {
   const hotAccount = data.accountIds[0];
   const to = randomAccount(data.accountIds.slice(1));
-  sendTransfer(hotAccount, to);
+  sendTransfer(data.headers, hotAccount, to);
 }
 
 // Runs once after the scenarios. Money only moved between our accounts, so their total
@@ -66,7 +75,7 @@ export function teardown(data) {
   let total = 0;
   let negativeAccounts = 0;
   for (const accountId of data.accountIds) {
-    const balance = Number(http.get(`${BASE_URL}/accounts/${accountId}`).json('balance'));
+    const balance = Number(http.get(`${BASE_URL}/accounts/${accountId}`, { headers: data.headers }).json('balance'));
     total += balance;
     if (balance < 0) {
       negativeAccounts++;
@@ -77,10 +86,10 @@ export function teardown(data) {
   check(negativeAccounts, { 'no account went below zero': (n) => n === 0 });
 }
 
-function sendTransfer(from, to) {
+function sendTransfer(headers, from, to) {
   const response = http.post(`${BASE_URL}/transfers`,
     JSON.stringify({ fromAccountId: from, toAccountId: to, amount: 1.00 }),
-    { headers: { ...JSON_HEADERS, 'Idempotency-Key': crypto.randomUUID() } });
+    { headers: { ...headers, 'Idempotency-Key': crypto.randomUUID() } });
   check(response, { 'transfer created (201)': (r) => r.status === 201 });
 }
 

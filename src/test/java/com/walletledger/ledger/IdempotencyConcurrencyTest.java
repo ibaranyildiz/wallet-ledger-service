@@ -44,7 +44,7 @@ class IdempotencyConcurrencyTest extends ApiTestBase {
         for (int i = 0; i < threadCount; i++) {
             futures.add(executor.submit(() -> {
                 startGate.await();
-                Transfer transfer = ledgerService.transfer(ayse, mehmet, new BigDecimal("30.00"), "same-transfer");
+                Transfer transfer = ledgerService.transfer(userId, ayse, mehmet, new BigDecimal("30.00"), "same-transfer");
                 returnedTransferIds.add(transfer.getId());
                 return null;
             }));
@@ -81,7 +81,7 @@ class IdempotencyConcurrencyTest extends ApiTestBase {
             futures.add(executor.submit(() -> {
                 startGate.await();
                 try {
-                    Transfer transfer = ledgerService.deposit(ayse, new BigDecimal("100.00"), "same-deposit");
+                    Transfer transfer = ledgerService.deposit(userId, ayse, new BigDecimal("100.00"), "same-deposit");
                     returnedTransferIds.add(transfer.getId());
                 } catch (IdempotencyKeyConflictException exception) {
                     conflicts.incrementAndGet();
@@ -104,7 +104,7 @@ class IdempotencyConcurrencyTest extends ApiTestBase {
         assertThat(balanceOf(ayse)).isEqualByComparingTo("100.00");
 
         // A retry after the race simply returns the transfer that won.
-        Transfer retried = ledgerService.deposit(ayse, new BigDecimal("100.00"), "same-deposit");
+        Transfer retried = ledgerService.deposit(userId, ayse, new BigDecimal("100.00"), "same-deposit");
         assertThat(returnedTransferIds).containsExactly(retried.getId());
         assertThat(balanceOf(ayse)).isEqualByComparingTo("100.00");
     }

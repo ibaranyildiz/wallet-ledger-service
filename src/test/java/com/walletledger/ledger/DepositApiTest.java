@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.dao.DataAccessException;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 
 // Tests for deposits and for the ledger rules, against a real PostgreSQL.
@@ -101,6 +102,7 @@ class DepositApiTest extends ApiTestBase {
 
         // The request has a valid key, so the 400 really comes from the missing amount.
         mockMvc.perform(post("/accounts/" + accountId + "/deposits")
+                        .header(HttpHeaders.AUTHORIZATION, authorization)
                         .header("Idempotency-Key", "missing-amount-" + accountId)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{}"))

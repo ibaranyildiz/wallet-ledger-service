@@ -10,6 +10,7 @@ import com.walletledger.ApiTestBase;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.springframework.http.HttpHeaders;
 import org.springframework.test.web.servlet.ResultActions;
 
 // Tests for GET /accounts/{id}/history: the account statement, one page at a time.
@@ -154,6 +155,7 @@ class HistoryApiTest extends ApiTestBase {
     }
 
     private ResultActions history(Long accountId, String query) throws Exception {
-        return mockMvc.perform(get("/accounts/" + accountId + "/history" + query));
+        return mockMvc.perform(get("/accounts/" + accountId + "/history" + query)
+                .header(HttpHeaders.AUTHORIZATION, authorization));
     }
 }

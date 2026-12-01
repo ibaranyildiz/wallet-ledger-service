@@ -47,7 +47,7 @@ class TransferConcurrencyTest extends ApiTestBase {
             futures.add(executor.submit(() -> {
                 startGate.await();
                 try {
-                    ledgerService.transfer(sender, receiver, new BigDecimal("100.00"), UUID.randomUUID().toString());
+                    ledgerService.transfer(userId, sender, receiver, new BigDecimal("100.00"), UUID.randomUUID().toString());
                     succeeded.incrementAndGet();
                 } catch (InsufficientFundsException exception) {
                     rejected.incrementAndGet();
@@ -98,7 +98,7 @@ class TransferConcurrencyTest extends ApiTestBase {
             futures.add(executor.submit(() -> {
                 startGate.await();
                 for (int j = 0; j < transfersPerThread; j++) {
-                    ledgerService.transfer(from, to, new BigDecimal("1.00"), UUID.randomUUID().toString());
+                    ledgerService.transfer(userId, from, to, new BigDecimal("1.00"), UUID.randomUUID().toString());
                 }
                 return null;
             }));

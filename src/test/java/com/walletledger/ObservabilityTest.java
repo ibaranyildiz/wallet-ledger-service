@@ -15,6 +15,7 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Import;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.support.PropertiesLoaderUtils;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.client.RestClient;
@@ -81,8 +82,11 @@ class ObservabilityTest {
     @Test
     void endpointsThatAreNotExposedAreNotReachable() {
         // "env" would show configuration values, so it must stay hidden even on the private port.
+        // Without a token Spring Security would already answer 401, so we send a valid token:
+        // the 404 then proves that the endpoint does not exist at all.
         ResponseEntity<String> response = restClient.get()
                 .uri("http://localhost:" + managementPort + "/actuator/env")
+                .header(HttpHeaders.AUTHORIZATION, logInNewUser())
                 .retrieve().toEntity(String.class);
 
         assertThat(response.getStatusCode().value()).isEqualTo(404);
@@ -101,8 +105,10 @@ class ObservabilityTest {
 
     @Test
     void transferCounterSeparatesNewMovementsFromRepeatedRequests() {
+        String authorization = logInNewUser();
         String accountJson = restClient.post()
                 .uri("http://localhost:" + port + "/accounts")
+                .header(HttpHeaders.AUTHORIZATION, authorization)
                 .contentType(MediaType.APPLICATION_JSON)
                 .body("{\"ownerName\": \"Metrics\"}")
                 .retrieve().body(String.class);
@@ -112,8 +118,8 @@ class ObservabilityTest {
 
         // The same deposit twice with the same key: money moves once, the second one is a replay.
         String idempotencyKey = UUID.randomUUID().toString();
-        assertThat(deposit(accountId, idempotencyKey).getStatusCode().value()).isEqualTo(201);
-        assertThat(deposit(accountId, idempotencyKey).getStatusCode().value()).isEqualTo(201);
+        assertThat(deposit(authorization, accountId, idempotencyKey).getStatusCode().value()).isEqualTo(201);
+        assertThat(deposit(authorization, accountId, idempotencyKey).getStatusCode().value()).isEqualTo(201);
 
         assertThat(transferCount("created")).isEqualTo(createdBefore + 1);
         assertThat(transferCount("replayed")).isEqualTo(replayedBefore + 1);
@@ -124,6 +130,8 @@ class ObservabilityTest {
         assertThat(metrics).contains("wallet_transfers_total{outcome=\"replayed\",type=\"DEPOSIT\"}");
     }
 
+    // These requests have no token, so they get 401. That is on purpose: RequestIdFilter runs
+    // before Spring Security, so even a rejected request has an id (and a log line).
     @Test
     void everyResponseGetsANewRequestId() {
         String first = getAccountOne(null).getHeaders().getFirst(RequestIdFilter.HEADER);
@@ -151,6 +159,17 @@ class ObservabilityTest {
         assertThat(requestId).matches("[A-Za-z0-9-]{1,64}");
     }
 
+    // Registers a new user, logs in and returns "Bearer <token>".
+    private String logInNewUser() {
+        String username = "metrics_" + UUID.randomUUID().toString().substring(0, 8);
+        String credentials = "{\"username\": \"" + username + "\", \"password\": \"password123\"}";
+        restClient.post().uri("http://localhost:" + port + "/auth/register")
+                .contentType(MediaType.APPLICATION_JSON).body(credentials).retrieve().toBodilessEntity();
+        String loginJson = restClient.post().uri("http://localhost:" + port + "/auth/login")
+                .contentType(MediaType.APPLICATION_JSON).body(credentials).retrieve().body(String.class);
+        return "Bearer " + JsonPath.read(loginJson, "$.accessToken");
+    }
+
     private ResponseEntity<String> getAccountOne(String requestId) {
         RestClient.RequestHeadersSpec<?> request = restClient.get().uri("http://localhost:" + port + "/accounts/1");
         if (requestId != null) {
@@ -159,9 +178,10 @@ class ObservabilityTest {
         return request.retrieve().toEntity(String.class);
     }
 
-    private ResponseEntity<String> deposit(Integer accountId, String idempotencyKey) {
+    private ResponseEntity<String> deposit(String authorization, Integer accountId, String idempotencyKey) {
         return restClient.post()
                 .uri("http://localhost:" + port + "/accounts/" + accountId + "/deposits")
+                .header(HttpHeaders.AUTHORIZATION, authorization)
                 .header("Idempotency-Key", idempotencyKey)
                 .contentType(MediaType.APPLICATION_JSON)
                 .body("{\"amount\": 10.00}")

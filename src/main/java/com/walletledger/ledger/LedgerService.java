@@ -45,12 +45,14 @@ public class LedgerService {
     // so the ledger never contains half a transfer.
     // No lock is needed here: a deposit only adds money to the user account,
     // and the EXTERNAL account is allowed to go below zero.
+    // userId is the logged-in user: only the owner may deposit into an account.
     @Transactional
-    public Transfer deposit(Long accountId, BigDecimal amount, String idempotencyKey) {
+    public Transfer deposit(Long userId, Long accountId, BigDecimal amount, String idempotencyKey) {
         Account account = accountService.getAccount(accountId);
         if (account.getType() != AccountType.USER) {
             throw new InvalidTransferException("Deposits are only allowed into USER accounts");
         }
+        accountService.checkOwner(account, userId);
         Account external = accountService.getExternalAccount();
 
         // Invariant 4: was this key used before? Then this is a repeated request.
@@ -69,8 +71,11 @@ public class LedgerService {
     // The fix: lock the accounts FIRST, then read the balance. A second transfer
     // from the same account waits at the lock until the first one has committed,
     // so it reads the new balance.
+    //
+    // userId is the logged-in user: they must own the sending account. The receiver can be anyone's.
     @Transactional
-    public Transfer transfer(Long fromAccountId, Long toAccountId, BigDecimal amount, String idempotencyKey) {
+    public Transfer transfer(Long userId, Long fromAccountId, Long toAccountId, BigDecimal amount,
+                             String idempotencyKey) {
         if (fromAccountId.equals(toAccountId)) {
             throw new InvalidTransferException("Cannot transfer to the same account");
         }
@@ -83,6 +88,8 @@ public class LedgerService {
         if (first.getType() != AccountType.USER || second.getType() != AccountType.USER) {
             throw new InvalidTransferException("Transfers are only allowed between USER accounts");
         }
+        Account sender = first.getId().equals(fromAccountId) ? first : second;
+        accountService.checkOwner(sender, userId);
 
         // Invariant 4: was this key used before? Then this is a repeated request.
         // This check comes AFTER the locks on purpose. If the same request arrives twice at the
@@ -111,10 +118,12 @@ public class LedgerService {
     }
 
     // One page of an account's history, newest first. Page numbers start at 0.
-    // The account is looked up first, so an unknown account gives 404 instead of an empty page.
+    // The account is looked up first, so an unknown account gives 404 instead of an empty page,
+    // and someone else's account gives 403.
     @Transactional(readOnly = true)
-    public Page<HistoryEntryResponse> getHistory(Long accountId, int page, int size) {
-        accountService.getAccount(accountId);
+    public Page<HistoryEntryResponse> getHistory(Long userId, Long accountId, int page, int size) {
+        Account account = accountService.getAccount(accountId);
+        accountService.checkOwner(account, userId);
         return ledgerEntryRepository.findHistoryByAccountId(accountId, PageRequest.of(page, size));
     }
 

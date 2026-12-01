@@ -10,6 +10,7 @@ import com.jayway.jsonpath.JsonPath;
 import com.walletledger.ApiTestBase;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 
 // Sends real HTTP-style requests to the controllers, with a real PostgreSQL behind them.
@@ -21,6 +22,7 @@ class AccountApiTest extends ApiTestBase {
     @Test
     void createAccount_returnsNewUserAccount() throws Exception {
         mockMvc.perform(post("/accounts")
+                        .header(HttpHeaders.AUTHORIZATION, authorization)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"ownerName\": \"Ayse\"}"))
                 .andExpect(status().isCreated())
@@ -34,6 +36,7 @@ class AccountApiTest extends ApiTestBase {
     @Test
     void getAccount_returnsTheAccountThatWasCreated() throws Exception {
         String createdJson = mockMvc.perform(post("/accounts")
+                        .header(HttpHeaders.AUTHORIZATION, authorization)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"ownerName\": \"Mehmet\"}"))
                 .andReturn().getResponse().getContentAsString();
@@ -42,7 +45,7 @@ class AccountApiTest extends ApiTestBase {
 
         // createdAt must be the same as in the create response. (On Linux they once differed:
         // Java had nanoseconds, the database keeps microseconds.)
-        mockMvc.perform(get("/accounts/" + accountId))
+        mockMvc.perform(get("/accounts/" + accountId).header(HttpHeaders.AUTHORIZATION, authorization))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(accountId))
                 .andExpect(jsonPath("$.ownerName").value("Mehmet"))
@@ -51,7 +54,7 @@ class AccountApiTest extends ApiTestBase {
 
     @Test
     void getAccount_unknownId_returns404() throws Exception {
-        mockMvc.perform(get("/accounts/999999"))
+        mockMvc.perform(get("/accounts/999999").header(HttpHeaders.AUTHORIZATION, authorization))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.detail").value("Account not found: 999999"));
     }
@@ -59,6 +62,7 @@ class AccountApiTest extends ApiTestBase {
     @Test
     void createAccount_blankOwnerName_returns400() throws Exception {
         mockMvc.perform(post("/accounts")
+                        .header(HttpHeaders.AUTHORIZATION, authorization)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"ownerName\": \"  \"}"))
                 .andExpect(status().isBadRequest());
