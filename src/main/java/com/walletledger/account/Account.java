@@ -9,6 +9,7 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 
 // One row of the "accounts" table.
 // @Entity tells JPA (Hibernate) that this class is mapped to a database table.
@@ -41,7 +42,8 @@ public class Account {
         this.type = type;
         // Set in Java (not only by the database default) so the value is
         // already there in the response right after save().
-        this.createdAt = Instant.now();
+        // Truncated to microseconds, the precision PostgreSQL stores (see Transfer).
+        this.createdAt = Instant.now().truncatedTo(ChronoUnit.MICROS);
     }
 
     public Long getId() {

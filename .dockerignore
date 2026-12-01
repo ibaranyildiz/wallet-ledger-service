@@ -1,0 +1,9 @@
+# Files that are not sent to the Docker build. The image builds its own target/ folder,
+# and git history, IDE settings and docs are not needed to build the jar.
+target/
+.git/
+.github/
+.idea/
+.vscode/
+docs/
+*.md

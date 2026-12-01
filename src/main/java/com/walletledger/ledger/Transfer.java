@@ -10,6 +10,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import org.hibernate.annotations.Immutable;
 
 // One money movement: "from" sent "amount" to "to".
@@ -55,7 +56,10 @@ public class Transfer {
         this.fromAccountId = fromAccountId;
         this.toAccountId = toAccountId;
         this.amount = amount;
-        this.createdAt = Instant.now();
+        // PostgreSQL stores time in microseconds (6 digits after the second). On Linux, Java's clock
+        // has nanoseconds (9 digits). Without truncating, the response right after save() would show
+        // a different time than the same transfer read back from the database later.
+        this.createdAt = Instant.now().truncatedTo(ChronoUnit.MICROS);
         this.idempotencyKey = idempotencyKey;
     }
 

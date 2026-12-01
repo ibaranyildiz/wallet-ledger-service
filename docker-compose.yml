@@ -1,0 +1,38 @@
+# Starts the whole system with one command: docker compose up --build
+# Then open http://localhost:8080/swagger-ui.html
+services:
+
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: wallet
+      POSTGRES_USER: wallet
+      # A local demo password. A real deployment would read it from a secret store.
+      POSTGRES_PASSWORD: wallet
+    # The app waits until this check passes, so it never starts before the database is ready.
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U wallet -d wallet"]
+      interval: 2s
+      timeout: 5s
+      retries: 15
+    # The data lives in a named volume, so it survives "docker compose down".
+    # ("docker compose down -v" deletes it.)
+    volumes:
+      - postgres-data:/var/lib/postgresql
+
+  app:
+    build: .
+    ports:
+      - "8080:8080"
+    # Spring Boot reads these environment variables as spring.datasource.url and so on.
+    # "postgres" is the name of the service above; Docker turns it into its address.
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/wallet
+      SPRING_DATASOURCE_USERNAME: wallet
+      SPRING_DATASOURCE_PASSWORD: wallet
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  postgres-data:

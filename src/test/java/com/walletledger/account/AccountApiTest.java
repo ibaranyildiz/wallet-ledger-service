@@ -38,11 +38,15 @@ class AccountApiTest extends ApiTestBase {
                         .content("{\"ownerName\": \"Mehmet\"}"))
                 .andReturn().getResponse().getContentAsString();
         Integer accountId = JsonPath.read(createdJson, "$.id");
+        String createdAt = JsonPath.read(createdJson, "$.createdAt");
 
+        // createdAt must be the same as in the create response. (On Linux they once differed:
+        // Java had nanoseconds, the database keeps microseconds.)
         mockMvc.perform(get("/accounts/" + accountId))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(accountId))
-                .andExpect(jsonPath("$.ownerName").value("Mehmet"));
+                .andExpect(jsonPath("$.ownerName").value("Mehmet"))
+                .andExpect(jsonPath("$.createdAt").value(createdAt));
     }
 
     @Test
