@@ -1,0 +1,71 @@
+# The notification service's own database ("database per service"), built like postgres.yaml.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: notification-postgres-credentials
+  namespace: wallet
+stringData:
+  POSTGRES_USER: notifications
+  POSTGRES_PASSWORD: notifications
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: notification-postgres
+  namespace: wallet
+spec:
+  clusterIP: None
+  selector:
+    app: notification-postgres
+  ports:
+    - name: postgres
+      port: 5432
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: notification-postgres
+  namespace: wallet
+spec:
+  serviceName: notification-postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      app: notification-postgres
+  template:
+    metadata:
+      labels:
+        app: notification-postgres
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:18-alpine
+          env:
+            - name: POSTGRES_DB
+              value: notifications
+          envFrom:
+            - secretRef:
+                name: notification-postgres-credentials
+          ports:
+            - containerPort: 5432
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "notifications", "-d", "notifications"]
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 50m
+              memory: 192Mi
+            limits:
+              memory: 192Mi
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 1Gi

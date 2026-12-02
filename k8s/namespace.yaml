@@ -1,0 +1,6 @@
+# A namespace is a folder inside the cluster: everything of this project lives in "wallet",
+# so "kubectl delete namespace wallet" removes all of it at once.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: wallet

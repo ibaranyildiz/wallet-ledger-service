@@ -204,7 +204,7 @@ and logs it. A real system would send an e-mail or a push message instead.
   Any other failure, such as the database being down, is retried every second without a limit, so no
   event is skipped; the partition waits.
 - **Scaling:** one consumer group (`notification-service`), three listener threads for the three
-  partitions. More copies of the service would share the partitions.
+  partitions. More copies of the service share the partitions (shown on Kubernetes, see below).
 
 Checked on the running stack: after resetting the consumer group to the start of the topic, all 150,595
 events were delivered again and handled in about 50 seconds, and not a single notification was added.
@@ -286,6 +286,86 @@ entries and the snapshot adds a second place where a balance lives. The connecti
 with the CPU already at its limit, more connections cannot do more work, and in the hot-account case they
 would only wait for the same lock.
 
+## Kubernetes (local, kind)
+
+`k8s/` holds plain Kubernetes manifests (no Helm) for the same system, tested on a local
+[kind](https://kind.sigs.k8s.io) cluster (Kubernetes 1.37, one node):
+
+| File | What it creates |
+|------|-----------------|
+| `namespace.yaml` | the `wallet` namespace |
+| `postgres.yaml`, `notification-postgres.yaml` | each database as a StatefulSet with its own PersistentVolumeClaim, a headless Service and a Secret with the credentials |
+| `kafka.yaml` | one Kafka broker (KRaft) as a StatefulSet with a PersistentVolumeClaim |
+| `wallet.yaml` | the wallet service: Deployment, Service, ConfigMap (settings) and Secret (JWT key) |
+| `notification-service.yaml` | the notification service: Deployment and ConfigMap (no Service, nothing calls it) |
+| `load-test.yaml` | the k6 load test as a Job that runs inside the cluster |
+
+```bash
+kind create cluster --name wallet
+docker build -t wallet-ledger-service:local .
+docker build -t notification-service:local notification-service
+kind load docker-image --name wallet wallet-ledger-service:local notification-service:local
+
+# Databases and Kafka first: the wallet service creates the Kafka topic (3 partitions) when it starts.
+kubectl apply -f k8s/namespace.yaml -f k8s/postgres.yaml -f k8s/notification-postgres.yaml -f k8s/kafka.yaml
+kubectl -n wallet wait --for=condition=Ready pod/postgres-0 pod/notification-postgres-0 pod/kafka-0 --timeout=300s
+kubectl apply -f k8s/wallet.yaml -f k8s/notification-service.yaml
+
+kubectl -n wallet port-forward service/wallet 8080:8080   # then http://localhost:8080/swagger-ui.html
+kind delete cluster --name wallet                          # removes everything
+```
+
+- **Probes:** each service has a startup, a liveness and a readiness probe on Spring Boot's
+  `/actuator/health/liveness` and `/actuator/health/readiness` (on the private Actuator port 8081 for the
+  wallet service). They need no token; a test checks that. The database is deliberately not part of the
+  liveness check: a database outage must not make Kubernetes restart every application pod.
+- **Startup budget of 5 minutes:** one pod starts in about 20 s, but after a restart of the whole cluster
+  everything starts at once on 2 CPUs. With a 3-minute budget, pods were killed just before they were ready
+  and started again from zero: all pods ready after 542 s, with 4–7 restarts each. With 5 minutes: 233 s,
+  and no pod was killed by a probe.
+- **Memory:** every container has a memory limit, and the JVM sizes its heap from it
+  (`-XX:MaxRAMPercentage=50`). There are CPU requests but no CPU limits, so no container is slowed down
+  while the node has idle CPU.
+- **Configuration:** the same environment variables as in `docker-compose.yml`, from ConfigMaps and Secrets.
+  The Secrets hold the same public demo values; a real cluster would fill them from a secret store.
+- The notification service reads with one listener thread per copy here (three in Compose), so the
+  copies, not the threads, share the three partitions.
+
+**Checked on the cluster** (Apple M1, 8 GB RAM; Colima VM with 2 CPUs and 5 GB RAM running the whole kind node):
+
+- **3 wallet copies and 3 notification copies under the k6 test:** no failed request, and afterwards
+  20,727 transfers = 20,727 outbox rows (none waiting) = 20,727 messages on Kafka = 20,727 notifications.
+  Three publishers read the same outbox table (`FOR UPDATE SKIP LOCKED`) and no event was sent twice.
+  Kafka gave each notification copy one partition (6,978 / 6,941 / 6,808 events, lag 0), and the
+  reconciliation job on all three wallet copies found no problems. No container was restarted or killed.
+- **Self-healing:** a wallet pod was deleted while another pod in the cluster called the API 5 times a second.
+  The Deployment had a new pod ready after 26 s, and all 150 calls succeeded (the other copies answered them).
+- **Data survives:** the PostgreSQL pod was deleted. The StatefulSet started a new one in 4 s on the same
+  volume: still 20,727 transfers and a ledger total of `0.00`, and the wallet pods kept working without a restart.
+- **Highest memory seen (limit):** wallet 456 MiB (512), notification service 324 MiB (384), Kafka 510 MiB (640),
+  PostgreSQL 178 MiB (384).
+
+**Throughput: more copies were slower on this machine.** The same k6 test, each setup run more than once
+on the same VM in the same session (the Mac was short of memory with a 5 GB VM, so compare these numbers
+only with each other, not with the table above):
+
+| Setup | Run | spread | p95 | hot account | p95 |
+|-------|-----|--------|-----|-------------|-----|
+| Docker Compose | 1st (cold) | 148 / s | 322 ms | 136 / s | 296 ms |
+| Docker Compose | 2nd (warm) | 360 / s | 144 ms | 245 / s | 168 ms |
+| kind, 1 wallet copy | 1st (cold) | 54 / s | 772 ms | 47 / s | 910 ms |
+| kind, 1 wallet copy | 2nd | 102 / s | 439 ms | 74 / s | 525 ms |
+| kind, 1 wallet copy | 3rd | 129 / s | 363 ms | 114 / s | 373 ms |
+| kind, 3 wallet copies | 1st (two new, cold) | 32 / s | 2.0 s | 39 / s | 1.1 s |
+| kind, 3 wallet copies | 2nd | 52 / s | 1.07 s | 35 / s | 1.27 s |
+
+All kind runs had three notification copies. During the runs the VM's CPU was the limit (Linux CPU pressure
+`some avg10` = 93%), and the database connections were mostly waiting for the application (`ClientRead`),
+not for locks. On one node with 2 CPUs, Kubernetes' own parts (API server, etcd, kubelet) also need CPU,
+and three JVMs only share the same two CPUs, with three times the database connections competing for the
+same rows. Adding copies helps when they run on more hardware (more nodes); here the measured result is the
+opposite, so the cluster demonstrates how the system behaves in Kubernetes, not how fast it is.
+
 ## Design decisions
 
 - **Double-entry ledger, no stored balance.** The balance can never disagree with the history.
@@ -303,6 +383,8 @@ would only wait for the same lock.
   Polling the table was chosen over change data capture (Debezium): no extra infrastructure to run.
 - **Database as the last line of defence:** `CHECK` constraints, foreign keys, a unique key and an
   append-only trigger hold even if the Java code has a bug.
+- **Plain Kubernetes YAML, no Helm:** one environment, so there is nothing to template yet; every
+  setting can be read directly in the file.
 - **Tests against real PostgreSQL** (Testcontainers), never H2, because locking behaviour is database specific.
 
 ## Development
@@ -311,7 +393,7 @@ Requirements: Java 21 and Docker. No local PostgreSQL or Kafka is needed:
 the tests and the local run start them in containers (Testcontainers).
 
 ```bash
-./mvnw verify                 # run all tests (106, including concurrency and Kafka tests) and check coverage
+./mvnw verify                 # run all tests (108, including concurrency and Kafka tests) and check coverage
 ./mvnw spring-boot:test-run   # run the app locally with PostgreSQL and Kafka containers
 ```
 
@@ -361,6 +443,7 @@ src/main/java/com/walletledger/
 src/main/resources/db/migration/   Flyway migrations V1..V6 (the only way the schema changes)
 src/test/java/com/walletledger/    API, concurrency and outbox tests on real PostgreSQL and Kafka
 notification-service/              the second service: Kafka consumer, its own database and tests
+k8s/                               Kubernetes manifests (tested on a local kind cluster)
 monitoring/                        Prometheus configuration, Grafana data source and dashboard
 load-test/                         k6 load test
 ```
@@ -369,4 +452,4 @@ load-test/                         k6 load test
 
 Java 21 · Spring Boot 4 · Spring Data JPA · Spring Security (JWT, BCrypt) · PostgreSQL 18 · Flyway · Apache Kafka 4 (KRaft) · springdoc-openapi ·
 Spring Boot Actuator · Micrometer · Prometheus · Grafana · k6 · JUnit 5 · Testcontainers · JaCoCo ·
-Docker · GitHub Actions · Trivy · Dependabot
+Docker · Kubernetes (kind) · GitHub Actions · Trivy · Dependabot

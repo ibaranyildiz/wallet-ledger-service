@@ -54,6 +54,28 @@ class ObservabilityTest {
         assertThat(response.getBody()).contains("\"status\":\"UP\"");
     }
 
+    // Kubernetes calls these two without a token (see k8s/wallet.yaml). If Spring Security asked for
+    // a token (401), Kubernetes would think the application is broken and restart it again and again.
+    @Test
+    void livenessProbeIsUpWithoutAToken() {
+        ResponseEntity<String> response = restClient.get()
+                .uri("http://localhost:" + managementPort + "/actuator/health/liveness")
+                .retrieve().toEntity(String.class);
+
+        assertThat(response.getStatusCode().value()).isEqualTo(200);
+        assertThat(response.getBody()).contains("\"status\":\"UP\"");
+    }
+
+    @Test
+    void readinessProbeIsUpWithoutAToken() {
+        ResponseEntity<String> response = restClient.get()
+                .uri("http://localhost:" + managementPort + "/actuator/health/readiness")
+                .retrieve().toEntity(String.class);
+
+        assertThat(response.getStatusCode().value()).isEqualTo(200);
+        assertThat(response.getBody()).contains("\"status\":\"UP\"");
+    }
+
     @Test
     void prometheusMetricsAreOnTheManagementPort() {
         // One API request first, so there is at least one HTTP request metric to show.

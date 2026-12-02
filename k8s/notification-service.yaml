@@ -1,0 +1,83 @@
+# The notification service (notification-service/): a Deployment with no Service, because
+# nobody calls it. It only reads events from Kafka.
+#
+# Kafka gives each partition of the topic to one consumer of the group "notification-service".
+# The topic has three partitions, so up to three copies share the work:
+#   kubectl -n wallet scale deployment notification-service --replicas=3
+# A fourth copy would get no partition and wait as a spare.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: notification-config
+  namespace: wallet
+data:
+  SPRING_DATASOURCE_URL: jdbc:postgresql://notification-postgres:5432/notifications
+  SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+  LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
+  # In Compose one container reads all three partitions with three threads (application.properties).
+  # Here the work is shared by copies instead: one thread per copy, so three copies get one partition each.
+  SPRING_KAFKA_LISTENER_CONCURRENCY: "1"
+  JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=50
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: notification-service
+  namespace: wallet
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: notification-service
+  template:
+    metadata:
+      labels:
+        app: notification-service
+    spec:
+      containers:
+        - name: notification-service
+          image: notification-service:local
+          imagePullPolicy: Never
+          ports:
+            # Only health and metrics; the service has no API.
+            - name: http
+              containerPort: 8080
+          envFrom:
+            - configMapRef:
+                name: notification-config
+          env:
+            - name: SPRING_DATASOURCE_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: notification-postgres-credentials
+                  key: POSTGRES_USER
+            - name: SPRING_DATASOURCE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: notification-postgres-credentials
+                  key: POSTGRES_PASSWORD
+          # The same three probes as the wallet service (see wallet.yaml for what each one means).
+          startupProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            periodSeconds: 5
+            failureThreshold: 60
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: http
+            periodSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 50m
+              memory: 384Mi
+            limits:
+              memory: 384Mi

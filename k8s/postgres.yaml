@@ -1,0 +1,85 @@
+# The wallet service's database: PostgreSQL as a StatefulSet with its own disk (PersistentVolumeClaim).
+#
+# Why a StatefulSet and not a Deployment? A database has data that must survive a restart.
+# A StatefulSet gives its pod a fixed name (postgres-0) and always reconnects it to the SAME disk,
+# so when the pod is deleted, the new pod finds the old data again.
+
+# The user name and password. A Secret is kept apart from the rest of the configuration, and Kubernetes
+# only hands it to the pods that ask for it. These are the same public demo values as in docker-compose.yml;
+# a real cluster would fill the Secret from a secret store instead of a file in the repository.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: postgres-credentials
+  namespace: wallet
+stringData:
+  POSTGRES_USER: wallet
+  POSTGRES_PASSWORD: wallet
+---
+# The address "postgres:5432" inside the cluster. "clusterIP: None" (a "headless" Service) means the
+# name points straight at the pod; a StatefulSet needs such a Service to give its pod a stable name.
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: wallet
+spec:
+  clusterIP: None
+  selector:
+    app: postgres
+  ports:
+    - name: postgres
+      port: 5432
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  namespace: wallet
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres
+  template:
+    metadata:
+      labels:
+        app: postgres
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:18-alpine
+          env:
+            - name: POSTGRES_DB
+              value: wallet
+          # POSTGRES_USER and POSTGRES_PASSWORD from the Secret above.
+          envFrom:
+            - secretRef:
+                name: postgres-credentials
+          ports:
+            - containerPort: 5432
+          # Traffic only after the database accepts connections (like the healthcheck in Compose).
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "wallet", "-d", "wallet"]
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 100m
+              memory: 384Mi
+            limits:
+              memory: 384Mi
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql
+  # The disk. Kubernetes creates one PersistentVolumeClaim per pod (data-postgres-0) and keeps it
+  # when the pod is deleted. kind's default storage puts it in a folder on the kind node.
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 1Gi

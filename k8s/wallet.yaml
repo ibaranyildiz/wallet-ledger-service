@@ -1,0 +1,131 @@
+# The wallet service: a Deployment (any number of identical copies, "replicas") behind a Service.
+#
+# Unlike the databases, the wallet service keeps nothing on its own disk: all data is in PostgreSQL.
+# So every copy is the same, any copy can answer any request, and a lost copy is simply replaced.
+#   More copies:  kubectl -n wallet scale deployment wallet --replicas=3
+
+# Settings that are not secret. Spring Boot reads these environment variables as its settings
+# (SPRING_DATASOURCE_URL = spring.datasource.url and so on), exactly as in docker-compose.yml.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: wallet-config
+  namespace: wallet
+data:
+  # "postgres" and "kafka" are the Services in postgres.yaml and kafka.yaml.
+  SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/wallet
+  SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+  LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
+  # The heap may use at most half of the container's memory limit (see "resources" below).
+  # Java's default is a quarter. The rest is for everything else the JVM needs outside the heap:
+  # loaded classes, threads, the JIT compiler's code, network buffers.
+  JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=50
+---
+# The key that signs login tokens. The same public demo value as in docker-compose.yml;
+# a real cluster fills this Secret from a secret store, never from a file in the repository.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: wallet-jwt
+  namespace: wallet
+stringData:
+  WALLET_JWT_SECRET: local-demo-jwt-secret-change-me-0123456789
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: wallet
+  namespace: wallet
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: wallet
+  template:
+    metadata:
+      labels:
+        app: wallet
+    spec:
+      containers:
+        - name: wallet
+          # Built on this computer and copied into the kind cluster with "kind load docker-image".
+          # "Never" means: do not try to download it from a registry, it is already on the node.
+          image: wallet-ledger-service:local
+          imagePullPolicy: Never
+          ports:
+            - name: http
+              containerPort: 8080
+            # Actuator (health and metrics). Only the probes below use it; the Service does not expose it.
+            - name: management
+              containerPort: 8081
+          envFrom:
+            - configMapRef:
+                name: wallet-config
+            - secretRef:
+                name: wallet-jwt
+          # The database user and password come from the database's own Secret (postgres.yaml).
+          env:
+            - name: SPRING_DATASOURCE_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-credentials
+                  key: POSTGRES_USER
+            - name: SPRING_DATASOURCE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-credentials
+                  key: POSTGRES_PASSWORD
+          # Three questions Kubernetes keeps asking the container:
+          # startupProbe: "has it finished starting?" A JVM needs some seconds to start. Until this
+          #   answers UP, the other two probes wait, so a slow start is not mistaken for a hang.
+          #   Here it may take up to 60 x 5 s = 5 minutes. A start alone takes about 20 s, but when the whole
+          #   cluster starts at once on 2 CPUs, it took more than 3 minutes: with a 3-minute limit, Kubernetes
+          #   killed the containers just before they were ready, and every restart began from zero again.
+          startupProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: management
+            periodSeconds: 5
+            failureThreshold: 60
+          # livenessProbe: "is it still alive?" Three failed answers in a row: Kubernetes restarts the container.
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: management
+            periodSeconds: 10
+            failureThreshold: 3
+          # readinessProbe: "may it receive requests now?" No: the Service stops sending it requests
+          #   (without restarting it) until the answer is yes again.
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: management
+            periodSeconds: 5
+            failureThreshold: 3
+          resources:
+            # requests: what the scheduler reserves on a node for this container.
+            # limits: the most it may use. Above the memory limit, Linux kills it (OOMKilled).
+            # No CPU limit on purpose: a CPU limit slows the container down even when the node
+            # has idle CPU. With the memory limit, Java sizes its heap from MaxRAMPercentage above.
+            # The CPU request is small because the local kind node has only 2 CPUs, and Kubernetes'
+            # own parts already reserve almost one of them. With 200m, a third copy did not fit.
+            requests:
+              cpu: 100m
+              memory: 512Mi
+            limits:
+              memory: 512Mi
+---
+# The address "wallet:8080" inside the cluster. It spreads the connections over all ready copies.
+# From this computer:  kubectl -n wallet port-forward service/wallet 8080:8080
+apiVersion: v1
+kind: Service
+metadata:
+  name: wallet
+  namespace: wallet
+spec:
+  selector:
+    app: wallet
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

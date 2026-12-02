@@ -1,0 +1,39 @@
+# The k6 load test (load-test/transfers.js) as a Job: a pod that runs once and stops.
+#
+# It runs INSIDE the cluster on purpose. "kubectl port-forward service/wallet" sends everything
+# to ONE pod, so a test from this computer would never reach the other copies. From inside,
+# the requests go through the Service, which spreads them over all ready copies.
+#
+#   kubectl -n wallet create configmap load-test-script --from-file=../load-test/transfers.js
+#   kubectl apply -f load-test.yaml
+#   kubectl -n wallet logs -f job/load-test
+#   kubectl -n wallet delete job load-test      (before the next run)
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: load-test
+  namespace: wallet
+spec:
+  # Run once; if the test fails, do not start it again.
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: k6
+          image: grafana/k6:2.4.0
+          args: ["run", "/scripts/transfers.js"]
+          env:
+            - name: BASE_URL
+              value: http://wallet:8080
+          volumeMounts:
+            - name: script
+              mountPath: /scripts
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+      volumes:
+        - name: script
+          configMap:
+            name: load-test-script

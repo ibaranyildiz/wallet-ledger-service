@@ -45,8 +45,9 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/auth/register", "/auth/login").permitAll()
                         .requestMatchers("/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs/**").permitAll()
                         // These live on the private port 8081 (see application.properties):
-                        // Prometheus and the Docker health check call them without a token.
-                        .requestMatchers("/actuator/health", "/actuator/prometheus").permitAll()
+                        // Prometheus, the Docker health check and the Kubernetes probes
+                        // (/actuator/health/liveness and /actuator/health/readiness) call them without a token.
+                        .requestMatchers("/actuator/health", "/actuator/health/**", "/actuator/prometheus").permitAll()
                         // Spring forwards unhandled errors to /error to write the error answer.
                         // Without this line, a server error (500) on a public endpoint like /auth/login
                         // would come back as 401, as if the password had been wrong.
