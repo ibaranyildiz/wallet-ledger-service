@@ -111,6 +111,27 @@ Errors use the standard [Problem Details](https://www.rfc-editor.org/rfc/rfc9457
 Deposits come from a special `EXTERNAL` account, the only account that may go below zero,
 so a deposit is just another balanced transfer and the whole ledger always sums to zero.
 
+### Reconciliation
+
+The rules above are enforced when money moves. `ReconciliationJob` also checks the data that is
+actually stored, every 10 minutes (first run 30 s after startup), like a bank's end-of-day check.
+Each check is one read-only SQL query that counts problems:
+
+| Check | Finds |
+|-------|-------|
+| `ledger_total` | the whole ledger does not sum to zero |
+| `transfer_entries` | a transfer that does not have exactly `-amount` for the sender and `+amount` for the receiver (also catches an entry on the wrong account, which the total cannot see) |
+| `negative_balance` | a `USER` account below zero |
+| `missing_event` | a transfer without its outbox event |
+
+The result is logged (ERROR when anything is found) and exported as
+`wallet_reconciliation_problems{check}` for an alert. There is no "stored balance vs entries" check
+because there is no stored balance. On a local database with 226,432 transfers one run took about 0.7 s
+and found nothing; a hand-inserted stray entry was reported on the next run.
+
+Tests write broken rows inside a transaction, run the job in the same transaction and roll back,
+so the append-only ledger is never polluted.
+
 ## Events (transactional outbox)
 
 After every deposit and transfer, other services (for example a notification service) need to know.
@@ -202,7 +223,7 @@ had exactly one notification.
   normally; growing means Kafka is down or the publisher cannot keep up.
 - **Dashboard** (`monitoring/grafana/dashboards/wallet-ledger.json`): requests per second, p95 response
   time, money movements, error responses, database connection pool, JVM heap, CPU, outbox events waiting,
-  and the notification service's consumer lag (events on Kafka it has not handled yet).
+  the notification service's consumer lag (events on Kafka it has not handled yet), and reconciliation problems.
 - **Logs:** JSON (Elastic Common Schema) in Docker, plain text locally. Every line of a request has its
   `requestId`, and the service writes one line per request (method, path, status, duration).
 
@@ -290,7 +311,7 @@ Requirements: Java 21 and Docker. No local PostgreSQL or Kafka is needed:
 the tests and the local run start them in containers (Testcontainers).
 
 ```bash
-./mvnw verify                 # run all tests (101, including concurrency and Kafka tests) and check coverage
+./mvnw verify                 # run all tests (106, including concurrency and Kafka tests) and check coverage
 ./mvnw spring-boot:test-run   # run the app locally with PostgreSQL and Kafka containers
 ```
 
@@ -331,7 +352,7 @@ Dependabot opens a pull request every week for outdated Maven libraries, GitHub 
 ```
 src/main/java/com/walletledger/
   account/   Account entity, controller (accounts, balance, history), service, repository
-  ledger/    LedgerService (deposit, transfer, history), Transfer and LedgerEntry entities
+  ledger/    LedgerService (deposit, transfer, history), Transfer and LedgerEntry entities, ReconciliationJob
   user/      User entity, register and login (AuthController, AuthService)
   outbox/    OutboxEvent entity, OutboxPublisher (sends waiting events to Kafka), Kafka topic
   SecurityConfig.java           which requests need a token, JWT signing key, BCrypt
