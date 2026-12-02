@@ -2,7 +2,7 @@
 # the second one only runs it (no Maven, no source code, not running as root).
 
 # ---- Stage 1: build ----
-FROM eclipse-temurin:21-jdk AS build
+FROM eclipse-temurin:25-jdk AS build
 WORKDIR /app
 
 # Dependencies first, so Docker can reuse this layer while pom.xml does not change.
@@ -15,7 +15,7 @@ COPY src/ src/
 RUN ./mvnw --batch-mode --quiet package -DskipTests
 
 # ---- Stage 2: run ----
-FROM eclipse-temurin:21-jre
+FROM eclipse-temurin:25-jre
 WORKDIR /app
 
 RUN useradd --system --no-create-home notification
