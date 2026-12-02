@@ -3,7 +3,7 @@
 # and no build tools, so it is smaller and has less that could be attacked.
 
 # ---- Stage 1: build ----
-FROM eclipse-temurin:21-jdk AS build
+FROM eclipse-temurin:24-jdk AS build
 WORKDIR /app
 
 # Copy only the build files first and download the dependencies.
@@ -19,7 +19,7 @@ COPY src/ src/
 RUN ./mvnw --batch-mode --quiet package -DskipTests
 
 # ---- Stage 2: run ----
-FROM eclipse-temurin:21-jre
+FROM eclipse-temurin:24-jre
 WORKDIR /app
 
 # Do not run as root: if someone broke into the application,
