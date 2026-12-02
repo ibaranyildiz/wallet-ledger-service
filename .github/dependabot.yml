@@ -17,6 +17,11 @@ updates:
     directory: /notification-service
     schedule:
       interval: weekly
+    # Only Java 21 updates (21.0.x). Java 25 would be a new language version for the whole
+    # project (the code, the pom and both Dockerfiles together), not an image update.
+    ignore:
+      - dependency-name: eclipse-temurin
+        update-types: ["version-update:semver-major"]
 
   # The actions used in .github/workflows (checkout, setup-java, trivy, ...)
   - package-ecosystem: github-actions
@@ -29,9 +34,20 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # Only Java 21 updates (21.0.x). Java 25 would be a new language version for the whole
+    # project (the code, the pom and both Dockerfiles together), not an image update.
+    ignore:
+      - dependency-name: eclipse-temurin
+        update-types: ["version-update:semver-major"]
 
   # The images in docker-compose.yml (PostgreSQL, Prometheus, Grafana, k6)
   - package-ecosystem: docker-compose
     directory: /
     schedule:
       interval: weekly
+    # No new PostgreSQL major version (18 -> 19): its data files are not compatible with the old one,
+    # so an existing database volume would not start without an upgrade (pg_upgrade or dump and restore).
+    # Minor versions (18.x) are still updated.
+    ignore:
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]
