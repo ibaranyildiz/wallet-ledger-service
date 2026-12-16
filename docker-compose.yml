@@ -141,7 +141,7 @@ services:
   # Collects the metrics: every 5 seconds it reads http://app:8081/actuator/prometheus
   # and stores the numbers over time. UI: http://localhost:9090
   prometheus:
-    image: prom/prometheus:v3.16.0
+    image: prom/prometheus:v3.17.0
     profiles: [monitoring]
     ports:
       - "127.0.0.1:9090:9090"
