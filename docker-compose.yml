@@ -153,7 +153,7 @@ services:
   # Draws the metrics from Prometheus as graphs. Open http://localhost:3000
   # The data source and the "Wallet Ledger" dashboard are loaded from ./monitoring/grafana.
   grafana:
-    image: grafana/grafana:13.3.2
+    image: grafana/grafana:13.4.0
     profiles: [monitoring]
     ports:
       - "127.0.0.1:3000:3000"
